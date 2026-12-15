@@ -1,0 +1,53 @@
+{
+  "name": "storevize",
+  "private": true,
+  "version": "1.0.0",
+  "license": "GPL-3.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx backend/src/main.ts",
+    "start": "tsx backend/src/main.ts",
+    "worker": "tsx backend/src/worker.ts",
+    "build": "vite build --config frontend/vite.config.ts",
+    "preview": "vite preview --config frontend/vite.config.ts",
+    "seed:sandbox": "tsx scripts/seed-sandbox.ts",
+    "test": "tsx --test shared/commerce-engine.test.ts shared/connectors.test.ts shared/domain-dns-engine.test.ts backend/src/tests/base-repository.test.ts backend/src/tests/swagger-and-uilibs.test.ts",
+    "test:nfr": "tsx --test backend/src/tests/nfr-verification.test.ts && tsx --test backend/src/tests/themes-e2e-nfr.test.ts && tsx --test backend/src/tests/connectors-e2e-nfr.test.ts",
+    "clean": "rm -rf dist frontend/dist backend/dist server.js",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/pg": "^8.23.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "lucide-react": "^1.91.0",
+    "motion": "^15.0.2",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "swagger-ui-dist": "^5.36.0",
+    "vite": "^8.4.2",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.7.1",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}

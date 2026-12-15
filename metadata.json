@@ -1,0 +1,6 @@
+{
+  "name": "Kestrel Commerce",
+  "description": "Open-source multi-tenant e-commerce platform with NestJS, PostgreSQL, React, six switchable storefront themes, visual page builder, POS, B2B wholesale, subscriptions, and headless APIs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

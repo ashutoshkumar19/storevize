@@ -1,0 +1,496 @@
+@import "tailwindcss";
+@source "../../shared";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-body: 'DM Sans', system-ui, sans-serif;
+    --font-serif: 'Cormorant Garamond', Georgia, serif;
+    --font-editorial: 'Playfair Display', Georgia, serif;
+    --font-fashion: 'Bricolage Grotesque', system-ui, sans-serif;
+    --font-tech: 'Archivo', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-body);
+  }
+
+  a[href],
+  button:not(:disabled):not([aria-disabled='true']),
+  input[type='button']:not(:disabled),
+  input[type='submit']:not(:disabled),
+  input[type='reset']:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+
+  /* WCAG 2.2 AA visible focus indicator for keyboard navigation */
+  :focus-visible {
+    outline: 2px solid #1875F0;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+.font-body {
+  font-family: var(--font-body);
+}
+.font-serif-luxury {
+  font-family: var(--font-serif);
+}
+.font-serif-editorial {
+  font-family: var(--font-editorial);
+}
+.font-fashion {
+  font-family: var(--font-fashion);
+}
+.font-tech {
+  font-family: var(--font-tech);
+}
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   STOREVIZE STOREFRONT MULTI-LIBRARY UI COMPONENT ENGINE
+   Scoped strictly to .storevize-storefront-root[data-ui-lib="..."] so every
+   storefront button, card, media frame, option card, input, select, tab,
+   header, stepper, drawer, and modal renders in the merchant's chosen
+   component library alongside any of the 91 light/dark themes.
+   ========================================================================== */
+
+.storevize-storefront-root[data-ui-lib]:not([data-ui-lib='native']) :is(
+  main article:not([data-sf-prose]),
+  main blockquote,
+  [data-sf-card],
+  [data-sf-hero-card],
+  [data-sf-option],
+  [data-sf-media],
+  [data-sf-btn],
+  main button[style*='background-color'],
+  [data-sf-drawer] button[style*='background-color'],
+  [data-sf-modal] button[style*='background-color'],
+  header button.border,
+  main button.border,
+  [data-sf-tab],
+  [data-sf-icon-btn],
+  [data-sf-stepper],
+  header select,
+  main input,
+  main select,
+  main textarea,
+  [data-sf-modal] input,
+  [data-sf-modal] select
+) {
+  transition: border-radius 180ms ease, box-shadow 180ms ease, transform 150ms ease, border-color 180ms ease, background-color 180ms ease;
+}
+
+/* Give borderless card variants clean surface framing when styled by a non-native UI library */
+.storevize-storefront-root[data-ui-lib]:not([data-ui-lib='native']) [data-sf-product-card='borderless'] {
+  padding: 0.75rem;
+  border-style: solid;
+  border-color: color-mix(in srgb, currentColor 14%, transparent);
+  background-color: color-mix(in srgb, currentColor 3%, transparent);
+}
+
+.storevize-storefront-root[data-ui-lib]:not([data-ui-lib='native']) [data-sf-option][data-selected='true'] {
+  border-color: var(--sf-primary, currentColor);
+  box-shadow: inset 0 0 0 1px var(--sf-primary, currentColor);
+}
+
+.storevize-storefront-root[data-ui-lib]:not([data-ui-lib='native']) [data-sf-tab][data-active='true'] {
+  border-color: var(--sf-primary, currentColor);
+  background-color: color-mix(in srgb, var(--sf-primary, currentColor) 12%, transparent);
+  font-weight: 600;
+}
+
+/* ---------- 1. ANT DESIGN 5.24 ---------- */
+.storevize-storefront-root[data-ui-lib='antd'] [data-sf-header] {
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04), 0 1px 6px -1px rgba(0, 0, 0, 0.03), 0 2px 4px 0 rgba(0, 0, 0, 0.03);
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is(main article:not([data-sf-prose]), main blockquote, [data-sf-card], [data-sf-hero-card]) {
+  border-radius: 8px;
+  border-width: 1px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is(main article:not([data-sf-prose]), [data-sf-card]):hover {
+  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.14), 0 9px 28px 0 rgba(0, 0, 0, 0.07);
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is([data-sf-media], [data-sf-card-media], [data-sf-option]) {
+  border-radius: 6px;
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']) {
+  border-radius: 6px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  box-shadow: 0 2px 0 rgba(5, 145, 255, 0.18);
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab], [data-sf-icon-btn]) {
+  border-radius: 6px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.02);
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab]):hover {
+  border-color: #4096ff;
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select) {
+  border-radius: 6px;
+  border-width: 1px;
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select):focus {
+  border-color: #1677ff;
+  box-shadow: 0 0 0 2px rgba(5, 145, 255, 0.16);
+  outline: none;
+}
+.storevize-storefront-root[data-ui-lib='antd'] :is([data-sf-stepper], [data-sf-badge]) {
+  border-radius: 6px;
+  overflow: hidden;
+}
+.storevize-storefront-root[data-ui-lib='antd'] [data-sf-modal] {
+  border-radius: 8px;
+  box-shadow: 0 6px 16px 0 rgba(0, 0, 0, 0.12), 0 3px 6px -4px rgba(0, 0, 0, 0.14), 0 9px 28px 8px rgba(0, 0, 0, 0.08);
+}
+
+/* ---------- 2. BOOTSTRAP 5.3 ---------- */
+.storevize-storefront-root[data-ui-lib='bootstrap'] [data-sf-header] {
+  box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.08);
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is(main article:not([data-sf-prose]), main blockquote, [data-sf-card], [data-sf-hero-card]) {
+  border-radius: 0.5rem;
+  border-width: 1px;
+  box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is(main article:not([data-sf-prose]), [data-sf-card]):hover {
+  box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.14);
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is([data-sf-media], [data-sf-card-media], [data-sf-option]) {
+  border-radius: 0.375rem;
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']) {
+  border-radius: 0.375rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 1px 1px rgba(0, 0, 0, 0.075);
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is(main button[style*='background-color'], header button.border, main button.border, [data-sf-btn='primary'], [data-sf-btn='outline'], [data-sf-tab]):focus-visible {
+  box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.32);
+  outline: none;
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab], [data-sf-icon-btn]) {
+  border-radius: 0.375rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select) {
+  border-radius: 0.375rem;
+  border-width: 1px;
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select):focus {
+  border-color: #86b7fe;
+  box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.25);
+  outline: none;
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] :is([data-sf-stepper], [data-sf-badge]) {
+  border-radius: 0.375rem;
+  overflow: hidden;
+}
+.storevize-storefront-root[data-ui-lib='bootstrap'] [data-sf-modal] {
+  border-radius: 0.5rem;
+  box-shadow: 0 0.5rem 1.25rem rgba(0, 0, 0, 0.22);
+}
+
+/* ---------- 3. CHAKRA UI 3.15 ---------- */
+.storevize-storefront-root[data-ui-lib='chakra'] :is(main article:not([data-sf-prose]), main blockquote, [data-sf-card], [data-sf-hero-card]) {
+  border-radius: 0.75rem;
+  border-width: 1px;
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.08), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
+}
+.storevize-storefront-root[data-ui-lib='chakra'] :is(main article:not([data-sf-prose]), [data-sf-card]):hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.12), 0 4px 6px -4px rgba(0, 0, 0, 0.08);
+}
+.storevize-storefront-root[data-ui-lib='chakra'] :is([data-sf-media], [data-sf-card-media], [data-sf-option]) {
+  border-radius: 0.5rem;
+}
+.storevize-storefront-root[data-ui-lib='chakra'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']) {
+  border-radius: 0.5rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: -0.01em;
+}
+.storevize-storefront-root[data-ui-lib='chakra'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab], [data-sf-icon-btn]) {
+  border-radius: 0.5rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: -0.01em;
+}
+.storevize-storefront-root[data-ui-lib='chakra'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select) {
+  border-radius: 0.5rem;
+  border-width: 1.5px;
+}
+.storevize-storefront-root[data-ui-lib='chakra'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select):focus {
+  border-color: #3182ce;
+  box-shadow: 0 0 0 1px #3182ce;
+  outline: none;
+}
+.storevize-storefront-root[data-ui-lib='chakra'] :is([data-sf-stepper], [data-sf-badge]) {
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+.storevize-storefront-root[data-ui-lib='chakra'] [data-sf-modal] {
+  border-radius: 0.75rem;
+}
+
+/* ---------- 4. DAISYUI 5.0 ---------- */
+.storevize-storefront-root[data-ui-lib='daisyui'] [data-sf-header] {
+  border-bottom-width: 2px;
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] :is(main article:not([data-sf-prose]), main blockquote, [data-sf-card], [data-sf-hero-card]) {
+  border-radius: 1.125rem;
+  border-width: 2px;
+  box-shadow: 0 5px 0 rgba(0, 0, 0, 0.09);
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] :is(main article:not([data-sf-prose]), [data-sf-card]):hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 0 rgba(0, 0, 0, 0.13);
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] :is([data-sf-media], [data-sf-card-media], [data-sf-option]) {
+  border-radius: 0.875rem;
+  border-width: 2px;
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']) {
+  border-radius: 0.875rem;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.18);
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] :is(main button[style*='background-color'], header button.border, main button.border, [data-sf-btn='primary'], [data-sf-btn='outline'], [data-sf-tab]):active {
+  transform: scale(0.96);
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab], [data-sf-icon-btn]) {
+  border-radius: 0.875rem;
+  border-width: 2px;
+  font-weight: 600;
+  text-transform: none;
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select) {
+  border-radius: 0.875rem;
+  border-width: 2px;
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] :is([data-sf-stepper], [data-sf-badge]) {
+  border-radius: 9999px;
+  border-width: 2px;
+  overflow: hidden;
+}
+.storevize-storefront-root[data-ui-lib='daisyui'] [data-sf-modal] {
+  border-radius: 1.25rem;
+  border-width: 2px;
+}
+
+/* ---------- 5. HEROUI 2.7 ---------- */
+.storevize-storefront-root[data-ui-lib='heroui'] [data-sf-header] {
+  backdrop-filter: blur(16px) saturate(180%);
+  box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.09);
+}
+.storevize-storefront-root[data-ui-lib='heroui'] :is(main article:not([data-sf-prose]), main blockquote, [data-sf-card], [data-sf-hero-card]) {
+  border-radius: 1rem;
+  border-width: 1px;
+  box-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.16), 0 4px 10px -4px rgba(15, 23, 42, 0.07);
+}
+.storevize-storefront-root[data-ui-lib='heroui'] :is(main article:not([data-sf-prose]), [data-sf-card]):hover {
+  transform: translateY(-3px);
+  box-shadow: 0 20px 36px -12px rgba(15, 23, 42, 0.24);
+}
+.storevize-storefront-root[data-ui-lib='heroui'] :is([data-sf-media], [data-sf-card-media], [data-sf-option]) {
+  border-radius: 0.875rem;
+}
+.storevize-storefront-root[data-ui-lib='heroui'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']) {
+  border-radius: 0.75rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--sf-primary, #006FEE) 42%, transparent);
+}
+.storevize-storefront-root[data-ui-lib='heroui'] :is(main button[style*='background-color'], header button.border, main button.border, [data-sf-btn='primary'], [data-sf-btn='outline'], [data-sf-tab]):active {
+  transform: scale(0.97);
+}
+.storevize-storefront-root[data-ui-lib='heroui'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab], [data-sf-icon-btn]) {
+  border-radius: 0.75rem;
+  border-width: 1.5px;
+  font-weight: 500;
+  text-transform: none;
+}
+.storevize-storefront-root[data-ui-lib='heroui'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select) {
+  border-radius: 0.75rem;
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+}
+.storevize-storefront-root[data-ui-lib='heroui'] :is([data-sf-stepper], [data-sf-badge]) {
+  border-radius: 0.75rem;
+  overflow: hidden;
+}
+.storevize-storefront-root[data-ui-lib='heroui'] [data-sf-drawer] {
+  backdrop-filter: blur(16px) saturate(180%);
+}
+.storevize-storefront-root[data-ui-lib='heroui'] [data-sf-modal] {
+  border-radius: 1.25rem;
+}
+
+/* ---------- 6. MANTINE 7.17 ---------- */
+.storevize-storefront-root[data-ui-lib='mantine'] :is(main article:not([data-sf-prose]), main blockquote, [data-sf-card], [data-sf-hero-card]) {
+  border-radius: 8px;
+  border-width: 1px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 10px 15px -5px rgba(0, 0, 0, 0.06), 0 7px 7px -5px rgba(0, 0, 0, 0.04);
+}
+.storevize-storefront-root[data-ui-lib='mantine'] :is([data-sf-media], [data-sf-card-media], [data-sf-option]) {
+  border-radius: 4px;
+}
+.storevize-storefront-root[data-ui-lib='mantine'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']) {
+  border-radius: 4px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.storevize-storefront-root[data-ui-lib='mantine'] :is(main button[style*='background-color'], header button.border, main button.border, [data-sf-btn='primary'], [data-sf-btn='outline'], [data-sf-tab]):active {
+  transform: translateY(1px);
+}
+.storevize-storefront-root[data-ui-lib='mantine'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab], [data-sf-icon-btn]) {
+  border-radius: 4px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.storevize-storefront-root[data-ui-lib='mantine'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select) {
+  border-radius: 4px;
+  border-width: 1px;
+}
+.storevize-storefront-root[data-ui-lib='mantine'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select):focus {
+  border-color: #228be6;
+  outline: 2px solid rgba(34, 139, 230, 0.24);
+  outline-offset: 0;
+}
+.storevize-storefront-root[data-ui-lib='mantine'] :is([data-sf-stepper], [data-sf-badge]) {
+  border-radius: 4px;
+  overflow: hidden;
+}
+.storevize-storefront-root[data-ui-lib='mantine'] [data-sf-modal] {
+  border-radius: 8px;
+}
+
+/* ---------- 7. MATERIAL UI 6.4 (MATERIAL DESIGN 3) ---------- */
+.storevize-storefront-root[data-ui-lib='mui'] [data-sf-header] {
+  box-shadow: 0 2px 4px -1px rgba(0, 0, 0, 0.14), 0 4px 5px 0 rgba(0, 0, 0, 0.1), 0 1px 10px 0 rgba(0, 0, 0, 0.08);
+  border-bottom-color: transparent;
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is(main article:not([data-sf-prose]), main blockquote, [data-sf-card], [data-sf-hero-card]) {
+  border-radius: 16px;
+  box-shadow: 0 2px 1px -1px rgba(0, 0, 0, 0.16), 0 1px 1px 0 rgba(0, 0, 0, 0.11), 0 1px 3px 0 rgba(0, 0, 0, 0.09);
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is(main article:not([data-sf-prose]), [data-sf-card]):hover {
+  box-shadow: 0 6px 14px -2px rgba(0, 0, 0, 0.18), 0 3px 6px 0 rgba(0, 0, 0, 0.12);
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is([data-sf-media], [data-sf-card-media], [data-sf-option]) {
+  border-radius: 12px;
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']) {
+  border-radius: 9999px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0.015em;
+  box-shadow: 0 3px 1px -2px rgba(0, 0, 0, 0.2), 0 2px 2px 0 rgba(0, 0, 0, 0.14), 0 1px 5px 0 rgba(0, 0, 0, 0.12);
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']):hover {
+  box-shadow: 0 2px 4px -1px rgba(0, 0, 0, 0.2), 0 4px 5px 0 rgba(0, 0, 0, 0.14), 0 1px 10px 0 rgba(0, 0, 0, 0.12);
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab], [data-sf-icon-btn]) {
+  border-radius: 9999px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0.015em;
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select) {
+  border-radius: 4px;
+  border-width: 1px;
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select):focus {
+  border-color: #1976d2;
+  box-shadow: inset 0 0 0 1px #1976d2;
+  outline: none;
+}
+.storevize-storefront-root[data-ui-lib='mui'] :is([data-sf-stepper], [data-sf-badge]) {
+  border-radius: 9999px;
+  overflow: hidden;
+}
+.storevize-storefront-root[data-ui-lib='mui'] [data-sf-modal] {
+  border-radius: 24px;
+  box-shadow: 0 11px 15px -7px rgba(0, 0, 0, 0.2), 0 24px 38px 3px rgba(0, 0, 0, 0.14), 0 9px 46px 8px rgba(0, 0, 0, 0.12);
+}
+
+/* ---------- 8. SHADCN/UI (RADIX + TAILWIND V4) ---------- */
+.storevize-storefront-root[data-ui-lib='shadcn'] :is(main article:not([data-sf-prose]), main blockquote, [data-sf-card], [data-sf-hero-card]) {
+  border-radius: 0.5rem;
+  border-width: 1px;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+}
+.storevize-storefront-root[data-ui-lib='shadcn'] :is([data-sf-media], [data-sf-card-media], [data-sf-option]) {
+  border-radius: 0.375rem;
+}
+.storevize-storefront-root[data-ui-lib='shadcn'] :is(main button[style*='background-color'], [data-sf-drawer] button[style*='background-color'], [data-sf-modal] button[style*='background-color'], [data-sf-btn='primary']) {
+  border-radius: 0.375rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: -0.01em;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.storevize-storefront-root[data-ui-lib='shadcn'] :is(header button.border, main button.border, [data-sf-btn='outline'], [data-sf-tab], [data-sf-icon-btn]) {
+  border-radius: 0.375rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: -0.01em;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.storevize-storefront-root[data-ui-lib='shadcn'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select) {
+  border-radius: 0.375rem;
+  border-width: 1px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.storevize-storefront-root[data-ui-lib='shadcn'] :is(header select, main input:not([type='radio']):not([type='checkbox']), main select, main textarea, [data-sf-modal] input, [data-sf-modal] select):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+.storevize-storefront-root[data-ui-lib='shadcn'] :is([data-sf-stepper], [data-sf-badge]) {
+  border-radius: 0.375rem;
+  overflow: hidden;
+}
+.storevize-storefront-root[data-ui-lib='shadcn'] [data-sf-modal] {
+  border-radius: 0.5rem;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+}
+
+

@@ -1,0 +1,31 @@
+# ==============================================================================
+# StoreVize Local Development Infrastructure (PostgreSQL + Redis + Silo S3)
+# Usage: docker compose -f docker-compose.dev.yml up -d
+# ==============================================================================
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: storevize_dev
+      POSTGRES_USER: storevize
+      POSTGRES_PASSWORD: storevize_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./backend/database/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
+      - ./backend/database/migrations/002_nfr_indexes_idempotency_and_rls.sql:/docker-entrypoint-initdb.d/002_nfr_indexes_idempotency_and_rls.sql:ro
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  silo:
+    image: docker.io/pgsty/silo:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: storevize_dev_s3
+      MINIO_ROOT_PASSWORD: storevize_dev_s3_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"

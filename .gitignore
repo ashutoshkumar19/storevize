@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+frontend/node_modules/
+.pnp
+.pnp.*
+
+# Build & TypeScript outputs
+dist/
+build/
+frontend/dist/
+backend/dist/
+*.tsbuildinfo
+
+# Local runtime persistence, uploaded media & DB backups
+.data/
+backups/
+*.sqlite
+*.sqlite3
+*.dump
+
+# Environment variables & local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+vault-keys.json
+secrets/
+
+# Logs, caches & test coverage
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+bun-debug.log*
+coverage/
+.nyc_output/
+.cache/
+.eslintcache
+.vite/
+
+# Docker & cloud tooling overrides
+docker-compose.override.yml
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

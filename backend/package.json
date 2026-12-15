@@ -1,0 +1,34 @@
+{
+  "name": "@storevize/backend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/main.ts",
+    "start": "tsx src/main.ts",
+    "worker": "tsx src/worker.ts",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test ../shared/commerce-engine.test.ts ../shared/connectors.test.ts src/tests/base-repository.test.ts",
+    "test:nfr": "tsx --test src/tests/nfr-verification.test.ts && tsx --test src/tests/themes-e2e-nfr.test.ts && tsx --test src/tests/connectors-e2e-nfr.test.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "swagger-ui-dist": "^5.36.0",
+    "tsx": "^4.23.16",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  }
+}
