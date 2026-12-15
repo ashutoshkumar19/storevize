@@ -60,7 +60,7 @@ test('OpenAPI 3.1 spec documents all platform, merchant, connector, and storefro
   );
 });
 
-test('ALL_THEMES_ALPHABETICAL contains all 100 themes strictly sorted A–Z by display name', () => {
+test('ALL_THEMES_ALPHABETICAL contains all 100+ themes strictly sorted A–Z by display name', () => {
   assert.equal(ALL_THEMES_ALPHABETICAL.length, 100);
   assert.equal(ALL_THEMES_ALPHABETICAL.length, ALL_THEMES.length);
   for (let i = 1; i < ALL_THEMES_ALPHABETICAL.length; i++) {

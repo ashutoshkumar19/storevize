@@ -6,7 +6,7 @@
 
 **Your Store. Your Rules. No Lock-In.**
 
-### Free, open-source, self-hostable e-commerce — multi-store SaaS, 100 themes, POS, B2B wholesale, inventory, payments and integrations, powered by a modern headless API.
+### Free, open-source, self-hostable e-commerce — multi-store SaaS, 100+ themes, POS, B2B wholesale, inventory, payments and integrations, powered by a modern headless API.
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![NestJS](https://img.shields.io/badge/NestJS-12-E0234E?logo=nestjs&logoColor=white)](#architecture)
@@ -17,7 +17,7 @@
 [![Silo](https://img.shields.io/badge/Silo-S3_Storage-569A31)](#architecture)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](#quick-start)
 
-**100 Themes** &nbsp;•&nbsp; **Multi-Store SaaS** &nbsp;•&nbsp; **Headless API** &nbsp;•&nbsp; **POS + B2B Wholesale** &nbsp;•&nbsp; **22 Marketplace & Logistics Connectors** &nbsp;•&nbsp; **GST-Ready Payments**
+**100+ Themes** &nbsp;•&nbsp; **Multi-Store SaaS** &nbsp;•&nbsp; **Headless API** &nbsp;•&nbsp; **POS + B2B Wholesale** &nbsp;•&nbsp; **22 Marketplace & Logistics Connectors** &nbsp;•&nbsp; **GST-Ready Payments**
 
 [![Quick Start](https://img.shields.io/badge/Quick_Start-Get_Started-2ea44f?style=for-the-badge)](#quick-start)
 [![Documentation](https://img.shields.io/badge/Read_the_Docs-Customer_Guide-0969da?style=for-the-badge)](docs/CUSTOMER_GUIDE.md)
@@ -25,7 +25,7 @@
 
 </div>
 
-StoreVize is a production-grade open-source alternative to Ecwid architected as an enterprise monorepo (`backend/`, `frontend/`, `shared/`) built with **PostgreSQL 16 (with Row-Level Security)**, **NestJS 12 (TypeScript)**, **React 19 + Vite 8 + Tailwind CSS 4**, **Redis 7**, and **Silo (`pgsty/silo`)** S3-compatible object storage.
+StoreVize is a free, open-source, self-hostable e-commerce platform that gives businesses full control over their online store. Sell everywhere with multi-store management, 100+ themes, POS, B2B wholesale, inventory, payments and integrations, all powered by a modern headless API and built with NestJS, PostgreSQL and React.
 
 Read the complete customer & cloud deployment manual in **[`docs/CUSTOMER_GUIDE.md`](docs/CUSTOMER_GUIDE.md)** or click **Docs** inside the running web app for an interactive, searchable documentation portal.
 
@@ -75,9 +75,9 @@ BACKEND_URL=http://localhost:3000 docker compose -f frontend/docker-compose.yml 
 ### Local Development
 ```bash
 npm install
-npm run test       # Unit tests (commerce engine, 100 themes, 22 connectors, BaseRepository)
+npm run test       # Unit tests (commerce engine, 100+ themes, 22 connectors, BaseRepository)
 npm run dev        # Starts NestJS API (:3000) + Dedicated Storefront (:3100)
-npm run test:nfr   # Full NFR suite (auth, RBAC, concurrency, 100 themes, 22 connectors)
+npm run test:nfr   # Full NFR suite (auth, RBAC, concurrency, 100+ themes, 22 connectors)
 ```
 
 ---

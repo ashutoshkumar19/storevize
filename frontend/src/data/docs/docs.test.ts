@@ -29,7 +29,7 @@ test('documentation search locates local setup, AWS, GCP/GCS, Azure, PhonePe, Pa
     ['phonepe x-verify', 'payments-gateways'],
     ['paytm checksum', 'payments-gateways'],
     ['shiprocket delhivery', 'connectors-hub'],
-    ['100 themes automobile', 'themes-instant-site'],
+    ['100+ themes automobile', 'themes-instant-site'],
     ['base repository', 'getting-started'],
   ];
 

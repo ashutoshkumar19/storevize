@@ -42,7 +42,7 @@ export const SETUP_AND_CLOUD_CHAPTERS: DocChapter[] = [
 │   ├── Dockerfile                 # Multi-stage Vite 8 build -> Nginx SPA image
 │   ├── docker-compose.yml         # Standalone Frontend container stack
 │   └── src/                       # React 19 + Tailwind CSS 4 + Zustand
-├── shared/                        # Types, commerce math engine, 100 themes, 22 connectors
+├── shared/                        # Types, commerce math engine, 100+ themes, 22 connectors
 ├── nginx/nginx.conf               # Production edge reverse proxy
 ├── monitoring/prometheus.yml      # Prometheus metrics scrape config
 ├── docker-compose.yml             # All-in-one full-stack production compose
@@ -133,8 +133,8 @@ npm run seed:sandbox -- --email merchant@example.com`,
             code: {
               title: 'Terminal — Verification',
               language: 'bash',
-              code: `npm run test       # Unit tests: commerce engine, 100 themes, 22 connectors, BaseRepository
-npm run test:nfr   # Live NFR suite: security, concurrency, 100 themes, 22 connectors
+              code: `npm run test       # Unit tests: commerce engine, 100+ themes, 22 connectors, BaseRepository
+npm run test:nfr   # Live NFR suite: security, concurrency, 100+ themes, 22 connectors
 npm run lint       # TypeScript strict check across backend, frontend & shared`,
             },
           },

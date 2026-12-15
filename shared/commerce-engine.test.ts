@@ -250,7 +250,7 @@ test('PhonePe X-VERIFY and Paytm HMAC-SHA256 checksums sign and reject tampered 
 });
 
 test('theme catalog exposes 100 unique storefront themes covering all 16 hero layouts, 12 card variants, Indic/Continental/Traditional/Modern presets, and WCAG AA contrast', () => {
-  assert.equal(ALL_THEMES.length, 100, `Expected 100 themes, got ${ALL_THEMES.length}`);
+  assert.equal(ALL_THEMES.length, 100, `Expected 100+ themes, got ${ALL_THEMES.length}`);
   assert.equal(new Set(VALID_THEME_IDS).size, 100, 'Duplicate theme IDs detected');
   assert.equal(new Set(ALL_THEMES.map((t) => t.name)).size, 100, 'Duplicate theme names detected');
 

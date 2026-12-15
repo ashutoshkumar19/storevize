@@ -138,7 +138,7 @@ export function OverviewSection({ store }: { store: Store }) {
         }
       />
 
-      {/* Signature Ecwid "To-do list" Merchant Launch Checklist */}
+      {/* Signature "To-do list" Merchant Launch Checklist */}
       {showChecklist && (
         <div className="bg-white dark:bg-slate-900 border border-[#DCE3EC] dark:border-slate-800 rounded-md overflow-hidden">
           <div className="px-5 py-3.5 bg-[#F8FAFC] dark:bg-slate-900 border-b border-[#DCE3EC] dark:border-slate-800 flex items-center justify-between gap-4">

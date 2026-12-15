@@ -95,7 +95,7 @@ export function LandingPage() {
 
   return (
     <div className="min-h-screen bg-white dark:bg-slate-950 text-[#1C2532] dark:text-slate-100">
-      {/* Strict 3-Zone Ecwid-Style Top Navigation Bar */}
+      {/* Strict 3-Zone Top Navigation Bar */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-sm border-b border-[#E5EAF0] dark:border-slate-800">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <button
@@ -145,7 +145,7 @@ export function LandingPage() {
       </header>
 
       <main id="main-content" tabIndex={-1} className="focus:outline-none">
-        {/* Ecwid Iconic Bold Hero */}
+        {/* Iconic Bold Hero */}
         <section className="max-w-7xl mx-auto px-6 pt-14 pb-16 lg:pt-20 lg:pb-24">
           <div className="max-w-3xl mx-auto text-center">
             <h1 className="font-display text-4xl sm:text-5xl lg:text-[56px] font-extrabold tracking-tight text-[#1C2532] dark:text-white leading-[1.06]">
@@ -196,10 +196,10 @@ export function LandingPage() {
             </p>
           </div>
 
-          {/* Signature Ecwid Warm-Yellow Framed Showcase Canvas */}
+          {/* Signature Warm-Yellow Framed Showcase Canvas */}
           <div className="mt-12 rounded-2xl bg-[#FCE277] dark:bg-slate-900 p-5 sm:p-8 lg:p-10 border border-[#F0D157] dark:border-slate-800">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-              {/* Left: Mini Ecwid Control Panel Preview Card */}
+              {/* Left: Mini Control Panel Preview Card */}
               <div className="lg:col-span-5 bg-[#1F2A37] text-white rounded-xl p-6 flex flex-col justify-between shadow-lg">
                 <div>
                   <div className="flex items-center justify-between pb-4 border-b border-slate-700/80">
@@ -277,7 +277,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Ecwid Signature Alternating Editorial Story Sections */}
+        {/* Signature Alternating Editorial Story Sections */}
         <section id="sell-anywhere" className="border-t border-[#E5EAF0] dark:border-slate-800 py-16 lg:py-20">
           <div className="max-w-7xl mx-auto px-6 space-y-20">
             {/* Block 1: Sell Anywhere */}
@@ -482,7 +482,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Self-Hosting & Platform Admin Band (Ecwid Dark Navy) */}
+        {/* Self-Hosting & Platform Admin Band  Dark Navy) */}
         <section id="self-hosting" className="bg-[#1F2A37] text-white py-16">
           <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-7">

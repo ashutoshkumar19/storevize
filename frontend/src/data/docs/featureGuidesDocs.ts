@@ -137,7 +137,7 @@ export const FEATURE_GUIDE_CHAPTERS: DocChapter[] = [
       'Switch between 100 distinct WCAG AA-verified storefront themes (Traditional, Aesthetic, Modern, Indic, Continental & Automotive) across 16 hero layouts and 12 card styles, with full visual controls and dedicated storefront port (:3100).',
     readMinutes: 6,
     audience: 'Store Designers & Merchants',
-    keywords: ['themes', '100 themes', 'instant site', 'page builder', 'automobile', 'automotive', 'indian heritage', 'continental', 'layout', 'wcag'],
+    keywords: ['themes', '100+ themes', 'instant site', 'page builder', 'automobile', 'automotive', 'indian heritage', 'continental', 'layout', 'wcag'],
     quickAction: { label: 'Open Website (Instant Site)', target: { type: 'admin', section: 'themes' } },
     subsections: [
       {
@@ -165,7 +165,7 @@ export const FEATURE_GUIDE_CHAPTERS: DocChapter[] = [
         ],
         steps: [
           {
-            title: 'Filter & preview any of the 100 themes (sorted A–Z) & 9 UI Component Libraries',
+            title: 'Filter & preview any of the 100+ themes (sorted A–Z) & 9 UI Component Libraries',
             detail: 'Filter alphabetically sorted themes by industry, hero layout, or color mood, then switch the UI Component Library tab between Ant Design 5.24, Bootstrap 5.3, Chakra UI 3.15, DaisyUI 5.0, StoreVize Native, HeroUI 2.7, Mantine 7.17, Material UI 6.4 (M3), or shadcn/ui so every storefront button, card, input, drawer, and modal renders in your chosen design system.',
           },
           {

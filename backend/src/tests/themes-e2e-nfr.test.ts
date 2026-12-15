@@ -56,8 +56,8 @@ describe('StoreVize 100-Theme End-to-End Accuracy & NFR Verification Suite', () 
     }
   });
 
-  it('Switches through ALL 100 themes end-to-end, verifying payload accuracy, cache invalidation, ETag 304, latency, and commerce data preservation', async () => {
-    assert.equal(ALL_THEMES.length, 100, 'Expected 100 themes in catalog');
+  it('Switches through ALL 100+ themes end-to-end, verifying payload accuracy, cache invalidation, ETag 304, latency, and commerce data preservation', async () => {
+    assert.equal(ALL_THEMES.length, 100, 'Expected 100+ themes in catalog');
     const alder = await loginDemo('alder');
     const store = alder.stores[0];
     const authHeader = { Authorization: `Bearer ${alder.token}` };

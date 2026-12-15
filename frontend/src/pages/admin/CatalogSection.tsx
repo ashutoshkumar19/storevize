@@ -1187,7 +1187,7 @@ export function CatalogSection({ store }: { store: Store }) {
                 )}
               </div>
 
-              {/* Ecwid-Style Product Options & Price Modifiers Builder */}
+              {/* Product Options & Price Modifiers Builder */}
               <div className="p-4 rounded-lg border border-[#DCE3EC] dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>

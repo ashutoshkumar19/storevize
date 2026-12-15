@@ -70,7 +70,7 @@ interface NavGroup {
   items: { id: AdminSection; label: string; icon: typeof BarChart3 }[];
 }
 
-// Ecwid Control Panel navigation taxonomy
+// Control Panel navigation taxonomy
 const NAV_GROUPS: NavGroup[] = [
   {
     heading: 'Store Management',
@@ -221,7 +221,7 @@ export function AdminLayout({ section }: { section: AdminSection }) {
         </button>
       </div>
 
-      {/* Ecwid-Style Active Store Switcher */}
+      {/* Active Store Switcher */}
       {!collapsed && (
         <div className="p-3.5 border-b border-slate-700/70 space-y-2 bg-[#19222D]">
           <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
@@ -261,7 +261,7 @@ export function AdminLayout({ section }: { section: AdminSection }) {
         </div>
       )}
 
-      {/* Grouped Ecwid Navigation Menu + Utility Actions */}
+      {/* Grouped Navigation Menu + Utility Actions */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         <nav aria-label="Control panel navigation" className="px-2.5 py-3 space-y-5">
           {NAV_GROUPS.map((group) => (
@@ -342,7 +342,7 @@ export function AdminLayout({ section }: { section: AdminSection }) {
 
   return (
     <div className="min-h-screen bg-[#F4F6F9] dark:bg-slate-950 text-[#1C2532] dark:text-slate-100 flex">
-      {/* Desktop Ecwid Control Panel Dark Navy Sidebar */}
+      {/* Desktop Control Panel Dark Navy Sidebar */}
       <aside
         aria-label="Store sidebar"
         className={`hidden lg:flex flex-col shrink-0 sticky top-0 h-screen border-r border-slate-800 transition-all duration-200 ${
@@ -367,7 +367,7 @@ export function AdminLayout({ section }: { section: AdminSection }) {
 
       {/* Right Workspace Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Crisp Ecwid Top Bar */}
+        {/* Crisp Top Bar */}
         <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 border-b border-[#DCE3EC] dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
