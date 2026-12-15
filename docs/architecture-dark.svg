@@ -1,0 +1,267 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1160" viewBox="0 0 1680 1160" role="img" aria-labelledby="title desc">
+  <title id="title">StoreVize System Architecture</title>
+  <desc id="desc">Architecture diagram of StoreVize: clients reach an Nginx edge gateway that serves the React frontend and proxies /api/v1 to the NestJS backend. The backend connects to PostgreSQL, Redis, Silo S3 storage and optional Vault, with a background worker and external payment, marketplace and logistics integrations.</desc>
+  <defs>
+    <linearGradient id="headerGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#312E81"/>
+      <stop offset=".55" stop-color="#1D4ED8"/>
+      <stop offset="1" stop-color="#0891B2"/>
+    </linearGradient>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0D1626"/>
+      <stop offset="1" stop-color="#0B1220"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7DD3FC"/>
+    </marker>
+    <marker id="arrowMuted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#94A9C4"/>
+    </marker>
+    <style>
+      .font { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .h-title { font-size: 34px; font-weight: 800; fill: #FFFFFF; letter-spacing: .2px; }
+      .h-sub { font-size: 16px; fill: #C7D7F5; }
+      .pill { font-size: 13px; font-weight: 700; fill: #E0F2FE; }
+      .tier { font-size: 13px; font-weight: 800; fill: #7DD3FC; letter-spacing: 1.6px; }
+      .box-title { font-size: 19px; font-weight: 800; fill: #F1F5F9; }
+      .box-sub { font-size: 13px; font-weight: 700; fill: #7DD3FC; }
+      .body { font-size: 13.5px; fill: #A9BED6; }
+      .body-sm { font-size: 12.5px; fill: #94A9C4; }
+      .body-w { font-size: 13.5px; fill: #D5E3F3; }
+      .chip { font-size: 12.5px; font-weight: 700; fill: #E2E8F0; }
+      .chip-sub { font-size: 10.5px; fill: #94A9C4; }
+      .lbl { font-size: 12px; font-weight: 700; fill: #7DD3FC; }
+      .lbl2 { font-size: 12px; font-weight: 700; fill: #94A9C4; }
+      .band-title { font-size: 14px; font-weight: 800; fill: #F1F5F9; letter-spacing: .6px; }
+      .band-item { font-size: 12.5px; fill: #A9BED6; }
+    </style>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1680" height="1160" rx="24" fill="url(#bgGrad)"/>
+
+  <!-- Header -->
+  <rect x="0" y="0" width="1680" height="104" rx="24" fill="url(#headerGrad)"/>
+  <rect x="0" y="72" width="1680" height="32" fill="url(#headerGrad)"/>
+  <text x="48" y="48" class="font h-title">StoreVize — System Architecture</text>
+  <text x="48" y="78" class="font h-sub">Open-source, self-hostable, multi-tenant e-commerce platform</text>
+  <rect x="1180" y="30" width="452" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.35"/>
+  <text x="1406" y="58" text-anchor="middle" class="font pill">OPEN-SOURCE • SELF-HOSTABLE • MULTI-TENANT • GPL-3.0</text>
+
+  <!-- Tier labels -->
+  <text x="48" y="140" class="font tier">CLIENTS</text>
+  <text x="348" y="140" class="font tier">EDGE GATEWAY</text>
+  <text x="628" y="140" class="font tier">APPLICATION</text>
+  <text x="1138" y="140" class="font tier">DATA &amp; INFRASTRUCTURE</text>
+
+  <!-- ===================== CONNECTORS (drawn first) ===================== -->
+  <g fill="none" stroke="#7DD3FC" stroke-width="2.4">
+    <path d="M300,210 L340,210" marker-end="url(#arrow)"/>
+    <path d="M300,322 L340,285" marker-end="url(#arrow)"/>
+    <path d="M300,434 L340,360" marker-end="url(#arrow)"/>
+    <path d="M580,255 L620,255" marker-end="url(#arrow)"/>
+    <path d="M580,340 L603,340 L603,625 L620,625" marker-end="url(#arrow)"/>
+    <path d="M1090,540 L1130,270" marker-end="url(#arrow)"/>
+    <path d="M1090,600 L1130,465" marker-end="url(#arrow)"/>
+    <path d="M1090,660 L1130,630" marker-end="url(#arrow)"/>
+    <path d="M1090,720 L1130,795" stroke-dasharray="7 6" marker-end="url(#arrowMuted)"/>
+    <path d="M1090,845 L1130,565" stroke="#94A9C4" stroke-width="2" marker-end="url(#arrowMuted)"/>
+    <path d="M855,895 L855,925" stroke="#FBBF24" marker-end="url(#arrow)"/>
+  </g>
+  <g fill="none" stroke="#94A9C4" stroke-width="2" stroke-dasharray="6 5">
+    <path d="M755,390 L755,475" marker-end="url(#arrowMuted)"/>
+  </g>
+  <text x="768" y="470" class="font lbl2">REST / OpenAPI 3.1</text>
+  <text x="586" y="248" class="font lbl">/</text>
+  <text x="612" y="540" text-anchor="middle" transform="rotate(-90 612 540)" class="font lbl">/api/v1/*</text>
+  <text x="866" y="916" class="font lbl" fill="#FBBF24">signed webhooks</text>
+
+  <!-- ===================== COL 1: CLIENTS ===================== -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="160" width="260" height="100" rx="14" fill="#13233C" stroke="#2B4A73" stroke-width="1.5"/>
+    <rect x="40" y="272" width="260" height="100" rx="14" fill="#13233C" stroke="#2B4A73" stroke-width="1.5"/>
+    <rect x="40" y="384" width="260" height="100" rx="14" fill="#13233C" stroke="#2B4A73" stroke-width="1.5"/>
+  </g>
+  <g class="font">
+    <circle cx="74" cy="188" r="13" fill="#0EA5E9"/><text x="74" y="193" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">1</text>
+    <text x="98" y="195" class="box-title">Shopper</text>
+    <text x="62" y="222" class="body-w">Public storefront</text>
+    <text x="62" y="242" class="body-sm">100 switchable themes (:3100)</text>
+    <circle cx="74" cy="300" r="13" fill="#818CF8"/><text x="74" y="305" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">2</text>
+    <text x="98" y="307" class="box-title">Merchant</text>
+    <text x="62" y="334" class="body-w">Control panel &amp; POS terminal</text>
+    <text x="62" y="354" class="body-sm">Orders, catalog, inventory, B2B</text>
+    <circle cx="74" cy="412" r="13" fill="#34D399"/><text x="74" y="417" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">3</text>
+    <text x="98" y="419" class="box-title">Operator</text>
+    <text x="62" y="446" class="body-w">Platform admin &amp; API clients</text>
+    <text x="62" y="466" class="body-sm">External systems &amp; webhooks</text>
+  </g>
+
+  <!-- ===================== COL 2: EDGE ===================== -->
+  <g filter="url(#shadow)">
+    <rect x="340" y="160" width="240" height="270" rx="14" fill="#16263F" stroke="#7DD3FC" stroke-width="2"/>
+    <rect x="340" y="446" width="240" height="118" rx="14" fill="#13233C" stroke="#475569" stroke-width="1.5" stroke-dasharray="8 5"/>
+    <rect x="340" y="580" width="240" height="118" rx="14" fill="#13233C" stroke="#475569" stroke-width="1.5" stroke-dasharray="8 5"/>
+  </g>
+  <g class="font">
+    <text x="362" y="196" class="box-title">Nginx 1.27</text>
+    <text x="362" y="218" class="box-sub">EDGE GATEWAY · :80 / :3100</text>
+    <line x1="362" y1="234" x2="558" y2="234" stroke="#2B4A73" stroke-width="1.5"/>
+    <text x="362" y="262" class="body-w">/ &#8594; frontend:8080</text>
+    <text x="362" y="284" class="body-w">/api/ &#8594; backend:3000</text>
+    <text x="362" y="306" class="body-w">/assets/ immutable cache</text>
+    <text x="362" y="336" class="body-sm">Rate limiting: API 30 r/s</text>
+    <text x="362" y="356" class="body-sm">Auth 5 r/s · gzip compression</text>
+    <text x="362" y="376" class="body-sm">Security headers · 35M body</text>
+    <text x="362" y="396" class="body-sm">/metrics: private nets only</text>
+
+    <text x="362" y="482" class="box-title" font-size="16">Caddy 2.8 — TLS</text>
+    <text x="362" y="504" class="box-sub">OPTIONAL PROFILE · :443</text>
+    <text x="362" y="528" class="body-sm">Automatic HTTPS termination</text>
+    <text x="362" y="548" class="body-sm">Profiles: tls</text>
+
+    <text x="362" y="616" class="box-title" font-size="16">Prometheus</text>
+    <text x="362" y="638" class="box-sub">OPTIONAL PROFILE · :9090</text>
+    <text x="362" y="662" class="body-sm">Scrapes backend /metrics</text>
+    <text x="362" y="682" class="body-sm">Profiles: monitoring</text>
+  </g>
+
+  <!-- ===================== COL 3: APPLICATION ===================== -->
+  <!-- Frontend -->
+  <g filter="url(#shadow)">
+    <rect x="620" y="160" width="470" height="230" rx="14" fill="#16263F" stroke="#818CF8" stroke-width="2"/>
+  </g>
+  <g class="font">
+    <text x="644" y="194" class="box-title">Frontend SPA</text>
+    <text x="644" y="216" class="box-sub">REACT 19 · VITE 8 · TAILWIND CSS 4 · ZUSTAND · :8080</text>
+    <line x1="644" y1="232" x2="1066" y2="232" stroke="#2B4A73" stroke-width="1.5"/>
+    <text x="644" y="260" class="body-w"><tspan font-weight="700" fill="#F1F5F9">Public:</tspan> Landing · Docs Portal · Onboarding Wizard · Auth</text>
+    <text x="644" y="288" class="body-w"><tspan font-weight="700" fill="#F1F5F9">Merchant:</tspan> 12-module Control Panel (light / dark)</text>
+    <text x="644" y="316" class="body-w"><tspan font-weight="700" fill="#F1F5F9">Storefront:</tspan> 100 themes · 16 heroes · 12 card styles</text>
+    <text x="644" y="344" class="body-w"><tspan font-weight="700" fill="#F1F5F9">Platform:</tspan> Admin Console · Theme Builder · POS · Domains</text>
+    <rect x="644" y="356" width="422" height="22" rx="11" fill="#818CF8" fill-opacity="0.16"/>
+    <text x="855" y="371" text-anchor="middle" class="chip">State: Zustand &#8226; Charts: Recharts &#8226; Motion: motion</text>
+  </g>
+
+  <!-- Shared -->
+  <rect x="620" y="406" width="470" height="52" rx="12" fill="#1E1B4B" stroke="#818CF8" stroke-width="1.5"/>
+  <g class="font">
+    <text x="644" y="430" class="box-title" font-size="15">shared/</text>
+    <text x="712" y="430" class="body-w">Commerce engine · Connectors · Domain-DNS engine</text>
+    <text x="644" y="450" class="body-sm">Single TypeScript source of truth for frontend + backend</text>
+  </g>
+
+  <!-- Backend -->
+  <g filter="url(#shadow)">
+    <rect x="620" y="475" width="470" height="300" rx="14" fill="#16263F" stroke="#7DD3FC" stroke-width="2"/>
+  </g>
+  <g class="font">
+    <text x="644" y="509" class="box-title">Backend API</text>
+    <text x="644" y="531" class="box-sub">NESTJS 12 · EXPRESS 5 · :3000 · OPENAPI 3.1</text>
+    <!-- module chips: 3 x 3 -->
+    <g>
+      <rect x="644" y="548" width="136" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <rect x="794" y="548" width="136" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <rect x="944" y="548" width="122" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <rect x="644" y="612" width="136" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <rect x="794" y="612" width="136" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <rect x="944" y="612" width="122" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <rect x="644" y="676" width="136" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <rect x="794" y="676" width="136" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <rect x="944" y="676" width="122" height="52" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+      <text x="712" y="572" text-anchor="middle" class="chip">Auth &amp; RBAC</text>
+      <text x="712" y="590" text-anchor="middle" class="chip-sub">sessions · roles</text>
+      <text x="862" y="572" text-anchor="middle" class="chip">Catalog</text>
+      <text x="862" y="590" text-anchor="middle" class="chip-sub">variants · tiers</text>
+      <text x="1005" y="572" text-anchor="middle" class="chip">Commerce</text>
+      <text x="1005" y="590" text-anchor="middle" class="chip-sub">orders · payments</text>
+      <text x="712" y="636" text-anchor="middle" class="chip">Operations</text>
+      <text x="712" y="654" text-anchor="middle" class="chip-sub">POS · inventory</text>
+      <text x="862" y="636" text-anchor="middle" class="chip">Growth</text>
+      <text x="862" y="654" text-anchor="middle" class="chip-sub">B2B · subscriptions</text>
+      <text x="1005" y="636" text-anchor="middle" class="chip">Connectors</text>
+      <text x="1005" y="654" text-anchor="middle" class="chip-sub">22 integrations</text>
+      <text x="712" y="700" text-anchor="middle" class="chip">Storefront</text>
+      <text x="712" y="718" text-anchor="middle" class="chip-sub">100 themes</text>
+      <text x="862" y="700" text-anchor="middle" class="chip">Platform</text>
+      <text x="862" y="718" text-anchor="middle" class="chip-sub">health · metrics</text>
+      <text x="1005" y="700" text-anchor="middle" class="chip">Domains</text>
+      <text x="1005" y="718" text-anchor="middle" class="chip-sub">custom domains</text>
+    </g>
+    <text x="644" y="754" class="body-sm">Core: BaseRepository · Cache · Storage · Security · Observability</text>
+  </g>
+
+  <!-- Worker -->
+  <g filter="url(#shadow)">
+    <rect x="620" y="790" width="470" height="105" rx="14" fill="#13233C" stroke="#FBBF24" stroke-width="1.8"/>
+  </g>
+  <g class="font">
+    <text x="644" y="824" class="box-title">Background Worker</text>
+    <text x="888" y="824" class="box-sub">NODE.JS · ×4 · MAX 5</text>
+    <text x="644" y="852" class="body-w">Email receipts (SMTP) · Signed webhooks · Inventory sync</text>
+    <text x="644" y="874" class="body-sm">Dead-letter retries · Queue backed by Redis + PostgreSQL</text>
+  </g>
+
+  <!-- ===================== COL 4: DATA ===================== -->
+  <g filter="url(#shadow)">
+    <rect x="1130" y="160" width="510" height="175" rx="14" fill="#16263F" stroke="#34D399" stroke-width="2"/>
+    <rect x="1130" y="351" width="510" height="145" rx="14" fill="#16263F" stroke="#F87171" stroke-width="1.8"/>
+    <rect x="1130" y="512" width="510" height="145" rx="14" fill="#16263F" stroke="#FBBF24" stroke-width="1.8"/>
+    <rect x="1130" y="673" width="510" height="187" rx="14" fill="#13233C" stroke="#475569" stroke-width="1.5" stroke-dasharray="8 5"/>
+  </g>
+  <g class="font">
+    <text x="1156" y="196" class="box-title">PostgreSQL 16</text>
+    <text x="1156" y="218" class="box-sub" fill="#34D399">ROW-LEVEL SECURITY · MULTI-TENANT</text>
+    <text x="1156" y="246" class="body-w">pg.Pool (PG_POOL_MAX=20) · transactional idempotency</text>
+    <text x="1156" y="268" class="body-sm">Migrations 001 schema · 002 NFR indexes, idempotency &amp; RLS</text>
+    <text x="1156" y="290" class="body-sm">Local disk fallback when no Postgres is attached</text>
+    <rect x="1156" y="302" width="458" height="22" rx="11" fill="#34D399" fill-opacity="0.15"/>
+    <text x="1385" y="317" text-anchor="middle" class="chip">Volume: storevize_pgdata · 127.0.0.1:5432</text>
+
+    <text x="1156" y="387" class="box-title">Redis 7</text>
+    <text x="1156" y="409" class="box-sub" fill="#F87171">CACHE · SESSIONS · QUEUES</text>
+    <text x="1156" y="437" class="body-w">AOF persistence · 256 MB · allkeys-lru eviction</text>
+    <text x="1156" y="459" class="body-sm">Volume: storevize_redis · REDIS_URL=redis://redis:6379</text>
+
+    <text x="1156" y="548" class="box-title">Silo — S3 Storage</text>
+    <text x="1156" y="570" class="box-sub" fill="#FBBF24">PGSTY/SILO · S3-COMPATIBLE</text>
+    <text x="1156" y="598" class="body-w">API :9000 · Console :9001 · Bucket: storevize-media</text>
+    <text x="1156" y="620" class="body-sm">Product media &amp; uploads · Volume: storevize_silo</text>
+
+    <text x="1156" y="709" class="box-title">HashiCorp Vault 1.18</text>
+    <text x="1156" y="731" class="box-sub" fill="#94A9C4">OPTIONAL · SECRETS KV · :8200</text>
+    <text x="1156" y="759" class="body-w">ENABLE_VAULT=false by default — env secrets in dev</text>
+    <text x="1156" y="781" class="body-sm">IPC_LOCK · KV mount: secret · 256 MB limit</text>
+    <rect x="1156" y="796" width="458" height="46" rx="10" fill="#0F2A44" stroke="#2B4A73"/>
+    <text x="1385" y="816" text-anchor="middle" class="chip">DB / Redis / Silo bound to 127.0.0.1 — never public</text>
+    <text x="1385" y="834" text-anchor="middle" class="chip-sub">All data services sit behind the Nginx gateway</text>
+  </g>
+
+  <!-- ===================== INTEGRATIONS BAND ===================== -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="925" width="1600" height="128" rx="14" fill="#101E33" stroke="#7C3AED" stroke-width="1.8"/>
+  </g>
+  <g class="font">
+    <text x="64" y="958" class="band-title">EXTERNAL INTEGRATIONS</text>
+    <line x1="64" y1="970" x2="1616" y2="970" stroke="#2B4A73" stroke-width="1.5"/>
+    <text x="64" y="996" class="band-title" fill="#FBBF24">Payments</text>
+    <text x="64" y="1016" class="band-item">Razorpay · Stripe · PayPal · PhonePe · Paytm · COD</text>
+    <text x="64" y="1036" class="band-item">INR + multi-currency · GST invoicing</text>
+
+    <text x="580" y="996" class="band-title" fill="#7DD3FC">Marketplaces (12)</text>
+    <text x="580" y="1016" class="band-item">Amazon · Flipkart · eBay · Walmart · Etsy · Meesho</text>
+    <text x="580" y="1036" class="band-item">JioMart · IndiaMART · Myntra · Nykaa · Snapdeal · Nykaa Fashion</text>
+
+    <text x="1180" y="996" class="band-title" fill="#34D399">Logistics (10)</text>
+    <text x="1180" y="1016" class="band-item">Shiprocket · Delhivery · DHL · FedEx · Blue Dart</text>
+    <text x="1180" y="1036" class="band-item">DTDC · Xpressbees · Shadowfax · Ecom Express · India Post</text>
+  </g>
+
+  <!-- Deployment strip -->
+  <rect x="40" y="1070" width="1600" height="56" rx="12" fill="#0F2A44" stroke="#2B4A73"/>
+  <text x="64" y="1105" class="font band-title">DEPLOYMENT</text>
+  <text x="190" y="1105" class="font body-w">Docker Compose all-in-one &#8226; Independent backend / frontend stacks &#8226; AWS (ECS · RDS · S3) &#8226; GCP (Cloud Run · SQL · GCS) &#8226; Azure (Container Apps · Flexible PostgreSQL)</text>
+</svg>

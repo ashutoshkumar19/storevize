@@ -33,6 +33,16 @@ Read the complete customer & cloud deployment manual in **[`docs/CUSTOMER_GUIDE.
 
 ## Architecture
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.png" />
+    <img src="docs/architecture-light.png" alt="StoreVize system architecture diagram" width="100%" />
+  </picture>
+</p>
+
+<p align="center"><em>StoreVize system architecture (adapts to light/dark mode) — vector sources: <a href="docs/architecture-light.svg">light</a> · <a href="docs/architecture-dark.svg">dark</a></em></p>
+
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
 | **Database & Persistence** | PostgreSQL 16 (`pg.Pool` + RLS) via Global `BaseRepository` + `IDatabaseAdapter` | Swappable persistence abstraction (`backend/src/core/repositories/base.repository.ts`), multi-tenant RLS migrations (`backend/database/migrations/`), transactional idempotency, and local disk fallback when no Postgres daemon is attached. |
