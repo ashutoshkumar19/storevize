@@ -90,7 +90,7 @@ Step-by-step instructions with CLI commands for **AWS (ECS Fargate / EC2 + RDS +
 
 ## Author
 
-**<a href="https://github.com/ashutoshkumar19" target="_blank" rel="noopener noreferrer">Ashutosh Kumar</a>**
+**[Ashutosh Kumar](https://github.com/ashutoshkumar19)**
 
 ---
 
