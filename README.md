@@ -1,7 +1,29 @@
+<div align="center">
+
+<img src="frontend/src/assets/storevize-logo.png" alt="StoreVize logo" width="180" />
+
 # StoreVize
 
-**Open-Source, Self-Hostable Multi-Tenant E-Commerce Platform (GNU GPL-3.0)**
-**Author:** Ashutosh Kumar
+**Your Store. Your Rules. No Lock-In.**
+
+### Free, open-source, self-hostable e-commerce — multi-store SaaS, 100 themes, POS, B2B wholesale, inventory, payments and integrations, powered by a modern headless API.
+
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![NestJS](https://img.shields.io/badge/NestJS-12-E0234E?logo=nestjs&logoColor=white)](#architecture)
+[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](#architecture)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](#architecture)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white)](#architecture)
+[![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)](#architecture)
+[![Silo](https://img.shields.io/badge/Silo-S3_Storage-569A31)](#architecture)
+[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](#quick-start)
+
+**100 Themes** &nbsp;•&nbsp; **Multi-Store SaaS** &nbsp;•&nbsp; **Headless API** &nbsp;•&nbsp; **POS + B2B Wholesale** &nbsp;•&nbsp; **22 Marketplace & Logistics Connectors** &nbsp;•&nbsp; **GST-Ready Payments**
+
+[![Quick Start](https://img.shields.io/badge/Quick_Start-Get_Started-2ea44f?style=for-the-badge)](#quick-start)
+[![Documentation](https://img.shields.io/badge/Read_the_Docs-Customer_Guide-0969da?style=for-the-badge)](docs/CUSTOMER_GUIDE.md)
+[![Highlights](https://img.shields.io/badge/View_Highlights-Features-8250df?style=for-the-badge)](#highlights)
+
+</div>
 
 StoreVize is a production-grade open-source alternative to Ecwid architected as an enterprise monorepo (`backend/`, `frontend/`, `shared/`) built with **PostgreSQL 16 (with Row-Level Security)**, **NestJS 12 (TypeScript)**, **React 19 + Vite 8 + Tailwind CSS 4**, **Redis 7**, and **Silo (`pgsty/silo`)** S3-compatible object storage.
 
