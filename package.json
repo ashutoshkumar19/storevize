@@ -1,9 +1,9 @@
 {
   "name": "storevize",
-  "private": true,
   "version": "1.0.0",
-  "license": "GPL-3.0",
+  "license": "MIT",
   "type": "module",
+  "author": "Ashutosh Kumar",
   "scripts": {
     "dev": "tsx backend/src/main.ts",
     "start": "tsx backend/src/main.ts",
