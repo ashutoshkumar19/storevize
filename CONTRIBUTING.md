@@ -6,7 +6,7 @@ Before you start, please read the [README](README.md) and the [Customer & Cloud 
 
 ## Table of Contents
 
-- [Code of Conduct](#code-of-conduct)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Ways to Contribute](#ways-to-contribute)
 - [Getting Started](#getting-started)
 - [Project Structure](#project-structure)
@@ -21,7 +21,7 @@ Before you start, please read the [README](README.md) and the [Customer & Cloud 
 
 ## Code of Conduct
 
-This project follows the spirit of the [Contributor Covenant](https://www.contributor-covenant.org/). Be respectful, constructive, and inclusive in all discussions. Harassment or discriminatory behaviour will not be tolerated and may result in removal from the project.
+This project is governed by our [Code of Conduct](CODE_OF_CONDUCT.md). Please read it before participating in issues, pull requests, or discussions — by contributing, you agree to abide by its terms.
 
 ## Ways to Contribute
 
