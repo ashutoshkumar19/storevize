@@ -524,7 +524,20 @@ export class AuthService {
       if (!store) throw new BadRequestException('Store not found.');
       for (const [k, v] of Object.entries(valid)) {
         if (v !== undefined) {
-          (store as unknown as Record<string, unknown>)[k] = v;
+          if (k === 'socialLogins' && v && typeof v === 'object') {
+            const merged = { ...(store.socialLogins ?? {}) };
+            for (const [pid, cfg] of Object.entries(v as Record<string, { enabled: boolean; clientId?: string; clientSecret?: string }>)) {
+              const prev = merged[pid as keyof typeof merged];
+              merged[pid as keyof typeof merged] = {
+                enabled: Boolean(cfg.enabled),
+                clientId: cfg.clientId !== undefined ? cfg.clientId : prev?.clientId,
+                clientSecret: cfg.clientSecret ? cfg.clientSecret : prev?.clientSecret,
+              };
+            }
+            store.socialLogins = merged;
+          } else {
+            (store as unknown as Record<string, unknown>)[k] = v;
+          }
         }
       }
       draft.auditLogs.unshift({
@@ -622,5 +635,47 @@ export class AuthService {
       return this.sanitizeUser(newUser);
     });
     return { member };
+  }
+
+  async updateCurrencies(
+    user: MerchantUser,
+    body: { rates?: Array<{ code: string; rateFromBase: number; symbol?: string; name?: string }> },
+  ) {
+    const rates = Array.isArray(body.rates) ? body.rates : [];
+    if (rates.length === 0) throw new BadRequestException('No currency rates provided.');
+
+    const updated = await this.authRepo.runTransaction((draft) => {
+      const now = new Date().toISOString();
+      for (const r of rates) {
+        const code = String(r.code || '').trim().toUpperCase().slice(0, 3);
+        const rate = Number(r.rateFromBase);
+        if (!code || !Number.isFinite(rate) || rate <= 0) continue;
+        const existing = draft.currencies.find((c) => c.code === code);
+        if (existing) {
+          existing.rateFromBase = Number(rate.toFixed(6));
+          existing.updatedAt = now;
+          existing.source = 'manual';
+        } else {
+          draft.currencies.push({
+            code,
+            symbol: r.symbol || code,
+            name: r.name || code,
+            rateFromBase: Number(rate.toFixed(6)),
+            updatedAt: now,
+            source: 'manual',
+          });
+        }
+      }
+      draft.auditLogs.unshift({
+        id: makeId(ID_PREFIXES.AUDIT),
+        tenantId: user.tenantId,
+        actor: user.email,
+        action: 'currencies.rates.updated',
+        resource: rates.map((r) => r.code).join(','),
+        at: now,
+      });
+      return draft.currencies;
+    });
+    return { currencies: updated };
   }
 }

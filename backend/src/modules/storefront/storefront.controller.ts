@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Res } from '@nestjs/common';
-import type { Response } from 'express';
+import { Body, Controller, Get, Headers, Inject, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { HTTP_HEADERS } from '../../../../shared/constants';
 import { CACHE_CONFIG } from '../../config/backend.config';
 import type {
@@ -174,5 +174,134 @@ export class StorefrontController {
   @Post(':slug/wishlist')
   saveWishlist(@Param('slug') slug: string, @Body() body: { sessionId: string; productIds: string[] }) {
     return this.storefrontService.saveWishlist(slug, body);
+  }
+
+  @Get(':slug/products/search')
+  searchProducts(
+    @Param('slug') slug: string,
+    @Query('q') q?: string,
+    @Query('categoryId') categoryId?: string,
+    @Query('minPrice') minPrice?: string,
+    @Query('maxPrice') maxPrice?: string,
+    @Query('inStock') inStock?: string,
+    @Query('sort') sort?: string,
+    @Query('currencyCode') currencyCode?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.storefrontService.searchProducts(slug, {
+      q,
+      categoryId,
+      minPrice: minPrice !== undefined && minPrice !== '' ? Number(minPrice) : undefined,
+      maxPrice: maxPrice !== undefined && maxPrice !== '' ? Number(maxPrice) : undefined,
+      inStock: inStock === 'true',
+      sort,
+      currencyCode,
+      limit: limit !== undefined ? Number(limit) : undefined,
+    });
+  }
+
+  @Post(':slug/account/register')
+  registerShopper(
+    @Param('slug') slug: string,
+    @Body() body: { name?: string; email?: string; password?: string; phone?: string },
+  ) {
+    return this.storefrontService.registerShopper(slug, body);
+  }
+
+  @Post(':slug/account/login')
+  loginShopper(@Param('slug') slug: string, @Body() body: { email?: string; password?: string }) {
+    return this.storefrontService.loginShopper(slug, body);
+  }
+
+  @Get(':slug/account/me')
+  getShopperProfile(@Param('slug') slug: string, @Headers('authorization') authHeader?: string) {
+    return this.storefrontService.getShopperProfile(slug, authHeader);
+  }
+
+  @Put(':slug/account/addresses')
+  updateShopperAddresses(
+    @Param('slug') slug: string,
+    @Headers('authorization') authHeader: string | undefined,
+    @Body() body: { addresses: Array<{ label: string; line1: string; city: string; region: string; postalCode: string; country: string }> },
+  ) {
+    return this.storefrontService.updateShopperAddresses(slug, authHeader, body);
+  }
+
+  @Post(':slug/account/returns')
+  requestShopperReturn(
+    @Param('slug') slug: string,
+    @Headers('authorization') authHeader: string | undefined,
+    @Body() body: { orderId: string; reason: string },
+  ) {
+    return this.storefrontService.requestShopperReturn(slug, authHeader, body);
+  }
+
+  private resolveSafeOrigin(req: Request, slug: string): string {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const safeProto = proto === 'https' ? 'https' : 'http';
+    const hostOnly = rawHost.split(':')[0].toLowerCase();
+    const appOrigin = process.env.APP_URL || 'http://localhost:3000';
+    if (hostOnly === 'localhost' || hostOnly === '127.0.0.1') {
+      return `${safeProto}://${rawHost}`;
+    }
+    const resolved = this.storefrontService.resolveHost(hostOnly);
+    if (resolved.resolved && resolved.storeSlug === slug) {
+      return `${safeProto}://${rawHost}`;
+    }
+    try {
+      const appHost = new URL(appOrigin).host.toLowerCase();
+      if (rawHost.toLowerCase() === appHost) return `${safeProto}://${rawHost}`;
+    } catch {
+      // fall through
+    }
+    return appOrigin.replace(/\/+$/, '');
+  }
+
+  @Get(':slug/auth/:provider/start')
+  startSocialAuth(
+    @Param('slug') slug: string,
+    @Param('provider') provider: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const url = this.storefrontService.getSocialAuthStartUrl(slug, provider, this.resolveSafeOrigin(req, slug));
+    res.redirect(302, url);
+  }
+
+  @Get(':slug/auth/:provider/callback')
+  async socialAuthCallbackGet(
+    @Param('slug') slug: string,
+    @Param('provider') provider: string,
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') error: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const redirectUrl = await this.storefrontService.handleSocialAuthCallback(
+      slug,
+      provider,
+      { code, state, error },
+      this.resolveSafeOrigin(req, slug),
+    );
+    res.redirect(302, redirectUrl);
+  }
+
+  @Post(':slug/auth/:provider/callback')
+  async socialAuthCallbackPost(
+    @Param('slug') slug: string,
+    @Param('provider') provider: string,
+    @Body() body: { code?: string; state?: string; error?: string; user?: string },
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const redirectUrl = await this.storefrontService.handleSocialAuthCallback(
+      slug,
+      provider,
+      body,
+      this.resolveSafeOrigin(req, slug),
+    );
+    res.redirect(302, redirectUrl);
   }
 }

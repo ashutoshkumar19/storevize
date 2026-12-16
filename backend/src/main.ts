@@ -10,6 +10,7 @@ import swaggerUiDist from 'swagger-ui-dist';
 import { APP_IDENTITY } from '../../shared/constants';
 import { AppModule } from './app.module';
 import { SERVER_CONFIG } from './config/backend.config';
+import { DatabaseService } from './core/database/database.service';
 import { MetricsService } from './core/observability/metrics.service';
 import { GlobalHttpExceptionFilter } from './core/security/http-exception.filter';
 import { createHttpSecurityMiddleware } from './core/security/http-security.middleware';
@@ -161,9 +162,70 @@ async function bootstrap() {
         },
       }),
     );
-    expressApp.get(/^\/(?!api\/).*/, (_req: express.Request, res: express.Response) => {
+    expressApp.get(/^\/(?!api\/).*/, (req: express.Request, res: express.Response) => {
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, SERVER_CONFIG.INDEX_HTML_NAME));
+      const indexPath = path.join(distDir, SERVER_CONFIG.INDEX_HTML_NAME);
+      try {
+        const db = app.get(DatabaseService);
+        const state = db.getState();
+        const urlPath = req.path || '/';
+        const slugMatch = urlPath.match(/^\/s\/([^/]+)(?:\/product\/([^/]+))?/);
+        const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
+        const domainRec = (state.customDomains ?? []).find((d) => d.verificationStatus === 'verified' && d.hostname.toLowerCase() === hostHeader);
+        const store = slugMatch
+          ? state.stores.find((s) => s.slug === slugMatch[1] && s.published)
+          : domainRec
+            ? state.stores.find((s) => s.id === domainRec.storeId && s.published)
+            : undefined;
+
+        if (store) {
+          const esc = (s: string) =>
+            s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          const productSlug = slugMatch?.[2];
+          const product = productSlug
+            ? state.products.find((p) => p.storeId === store.id && p.slug === productSlug && p.status === 'active')
+            : undefined;
+          const title = product ? `${product.seoTitle || product.title} — ${store.name}` : store.seoTitle || `${store.name} — ${store.tagline}`;
+          const description = product ? product.seoDescription || product.description.slice(0, 160) : store.seoDescription || store.tagline;
+          const image = product?.images?.[0] || '';
+          const ldJson = product
+            ? JSON.stringify({
+                '@context': 'https://schema.org',
+                '@type': 'Product',
+                name: product.title,
+                description: description,
+                image: product.images,
+                sku: product.sku,
+                offers: {
+                  '@type': 'Offer',
+                  priceCurrency: store.defaultCurrency,
+                  price: product.price,
+                  availability: product.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+                },
+              })
+            : JSON.stringify({ '@context': 'https://schema.org', '@type': 'Store', name: store.name, description });
+
+          const metaBlock = [
+            `<title>${esc(title)}</title>`,
+            `<meta name="description" content="${esc(description)}" />`,
+            `<meta property="og:type" content="${product ? 'product' : 'website'}" />`,
+            `<meta property="og:title" content="${esc(title)}" />`,
+            `<meta property="og:description" content="${esc(description)}" />`,
+            image ? `<meta property="og:image" content="${esc(image)}" />` : '',
+            `<script type="application/ld+json">${ldJson.replace(/</g, '\\u003c')}</script>`,
+          ]
+            .filter(Boolean)
+            .join('\n    ');
+
+          let html = fs.readFileSync(indexPath, 'utf-8');
+          html = html.replace(/<title>.*?<\/title>/i, metaBlock);
+          res.type('html').send(html);
+          return;
+        }
+      } catch {
+        // fall through to static index.html
+      }
+      res.sendFile(indexPath);
     });
   }
 

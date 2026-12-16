@@ -230,6 +230,9 @@ export async function loadStateFromRelationalTables(pool: Pool): Promise<Databas
       supportedCurrencies: s.supported_currencies ?? ['USD'],
       defaultLocale: s.default_locale ?? 'en-US',
       supportedLocales: s.supported_locales ?? ['en-US'],
+      supportedCountries: s.supported_countries ?? ['IN', 'US', 'GB', 'AE', 'SG', 'CA', 'AU', 'DE', 'FR'],
+      showRegionSelector: s.show_region_selector !== false,
+      socialLogins: s.social_logins ?? {},
       timezone: s.timezone ?? 'UTC',
       customDomain: s.custom_domain ?? '',
       activeThemeId: s.active_theme_id ?? 'minimal-luxury',
@@ -292,6 +295,11 @@ export async function loadStateFromRelationalTables(pool: Pool): Promise<Databas
       seoTitle: p.seo_title ?? '',
       seoDescription: p.seo_description ?? '',
       taxable: Boolean(p.taxable),
+      rating: (() => {
+        const revs = reviewsRes.rows.filter((r) => r.product_id === p.id);
+        return revs.length > 0 ? Math.round((revs.reduce((s, r) => s + Number(r.rating), 0) / revs.length) * 10) / 10 : 0;
+      })(),
+      reviewCount: reviewsRes.rows.filter((r) => r.product_id === p.id).length,
       createdAt: toIso(p.created_at),
       updatedAt: toIso(p.updated_at),
     })) as Product[],
@@ -372,6 +380,10 @@ export async function loadStateFromRelationalTables(pool: Pool): Promise<Databas
       addresses: c.addresses ?? [],
       totalSpent: Number(c.total_spent ?? 0),
       orderCount: Number(c.order_count ?? 0),
+      passwordHash: c.password_hash || undefined,
+      passwordSalt: c.password_salt || undefined,
+      authProvider: c.auth_provider || 'email',
+      providerUserId: c.provider_user_id || undefined,
       createdAt: toIso(c.created_at),
     })) as Customer[],
     orders: ordersRes.rows.map((o) => ({
@@ -576,15 +588,17 @@ export async function syncStateDiffToRelationalTables(
       `INSERT INTO stores (
          id, tenant_id, name, slug, tagline, logo_text, email, phone, address,
          country, default_currency, supported_currencies, default_locale, supported_locales,
+         supported_countries, show_region_selector, social_logins,
          timezone, custom_domain, active_theme_id, published, seo_title, seo_description,
          tax_inclusive_pricing, guest_checkout_enabled, analytics_ga_id, meta_pixel_id, created_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14::jsonb,$15::jsonb,$16,$17::jsonb,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
        ON CONFLICT (id) DO UPDATE SET
          name = EXCLUDED.name, slug = EXCLUDED.slug, tagline = EXCLUDED.tagline,
          logo_text = EXCLUDED.logo_text, email = EXCLUDED.email, phone = EXCLUDED.phone,
          address = EXCLUDED.address, country = EXCLUDED.country, default_currency = EXCLUDED.default_currency,
          supported_currencies = EXCLUDED.supported_currencies, default_locale = EXCLUDED.default_locale,
-         supported_locales = EXCLUDED.supported_locales, timezone = EXCLUDED.timezone,
+         supported_locales = EXCLUDED.supported_locales, supported_countries = EXCLUDED.supported_countries,
+         show_region_selector = EXCLUDED.show_region_selector, social_logins = EXCLUDED.social_logins, timezone = EXCLUDED.timezone,
          custom_domain = EXCLUDED.custom_domain, active_theme_id = EXCLUDED.active_theme_id,
          published = EXCLUDED.published, seo_title = EXCLUDED.seo_title, seo_description = EXCLUDED.seo_description,
          tax_inclusive_pricing = EXCLUDED.tax_inclusive_pricing, guest_checkout_enabled = EXCLUDED.guest_checkout_enabled,
@@ -592,7 +606,11 @@ export async function syncStateDiffToRelationalTables(
       [
         s.id, s.tenantId, s.name, s.slug, s.tagline ?? '', s.logoText ?? '', s.email, s.phone ?? '', s.address ?? '',
         s.country ?? 'US', s.defaultCurrency ?? 'USD', JSON.stringify(s.supportedCurrencies ?? ['USD']),
-        s.defaultLocale ?? 'en-US', JSON.stringify(s.supportedLocales ?? ['en-US']), s.timezone ?? 'UTC',
+        s.defaultLocale ?? 'en-US', JSON.stringify(s.supportedLocales ?? ['en-US']),
+        JSON.stringify(s.supportedCountries ?? ['IN', 'US', 'GB', 'AE', 'SG', 'CA', 'AU', 'DE', 'FR']),
+        s.showRegionSelector !== false,
+        JSON.stringify(s.socialLogins ?? {}),
+        s.timezone ?? 'UTC',
         s.customDomain ?? '', s.activeThemeId ?? 'minimal-luxury', Boolean(s.published),
         s.seoTitle ?? '', s.seoDescription ?? '', Boolean(s.taxInclusivePricing), Boolean(s.guestCheckoutEnabled),
         s.analyticsGaId ?? '', s.metaPixelId ?? '', s.createdAt || new Date().toISOString(),
@@ -724,17 +742,22 @@ export async function syncStateDiffToRelationalTables(
     await client.query(
       `INSERT INTO customers (
          id, store_id, tenant_id, email, name, phone, customer_group,
-         tags, notes, store_credit, loyalty_points, addresses, total_spent, order_count, created_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13,$14,$15)
+         tags, notes, store_credit, loyalty_points, addresses, total_spent, order_count,
+         password_hash, password_salt, auth_provider, provider_user_id, created_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,$17,$18,$19)
        ON CONFLICT (id) DO UPDATE SET
          email = EXCLUDED.email, name = EXCLUDED.name, phone = EXCLUDED.phone,
          customer_group = EXCLUDED.customer_group, tags = EXCLUDED.tags, notes = EXCLUDED.notes,
          store_credit = EXCLUDED.store_credit, loyalty_points = EXCLUDED.loyalty_points,
-         addresses = EXCLUDED.addresses, total_spent = EXCLUDED.total_spent, order_count = EXCLUDED.order_count`,
+         addresses = EXCLUDED.addresses, total_spent = EXCLUDED.total_spent, order_count = EXCLUDED.order_count,
+         password_hash = EXCLUDED.password_hash, password_salt = EXCLUDED.password_salt,
+         auth_provider = EXCLUDED.auth_provider, provider_user_id = EXCLUDED.provider_user_id`,
       [
         c.id, c.storeId, c.tenantId, c.email, c.name, c.phone ?? '', c.group ?? 'retail',
         JSON.stringify(c.tags ?? []), c.notes ?? '', c.storeCredit ?? 0, c.loyaltyPoints ?? 0,
         JSON.stringify(c.addresses ?? []), c.totalSpent ?? 0, c.orderCount ?? 0,
+        c.passwordHash ?? '', c.passwordSalt ?? '',
+        c.authProvider ?? 'email', c.providerUserId ?? '',
         c.createdAt || new Date().toISOString(),
       ],
     );

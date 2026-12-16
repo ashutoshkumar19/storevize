@@ -24,6 +24,7 @@ export type AdminSection =
   | 'b2b'
   | 'themes'
   | 'domains'
+  | 'markets'
   | 'connectors'
   | 'integrations'
   | 'settings';

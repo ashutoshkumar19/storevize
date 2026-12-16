@@ -55,6 +55,9 @@ const ThemeBuilderSection = lazy(() =>
 const DomainsSection = lazy(() =>
   import('./DomainsSection').then((m) => ({ default: m.DomainsSection })),
 );
+const MarketsSection = lazy(() =>
+  import('./MarketsSection').then((m) => ({ default: m.MarketsSection })),
+);
 const ConnectorsHubSection = lazy(() =>
   import('./ConnectorsHubSection').then((m) => ({ default: m.ConnectorsHubSection })),
 );
@@ -97,6 +100,7 @@ const NAV_GROUPS: NavGroup[] = [
     heading: 'Configuration',
     items: [
       { id: 'integrations', label: 'Payment, API & Flows', icon: Webhook },
+      { id: 'markets', label: 'Markets & Localization', icon: Globe },
       { id: 'settings', label: 'Settings & Team', icon: Settings },
     ],
   },
@@ -469,6 +473,7 @@ export function AdminLayout({ section }: { section: AdminSection }) {
             {section === 'b2b' && <B2bSubscriptionsSection store={activeStore} />}
             {section === 'themes' && <ThemeBuilderSection store={activeStore} onStoreUpdated={handleStoreUpdated} />}
             {section === 'domains' && <DomainsSection store={activeStore} onStoreUpdated={handleStoreUpdated} />}
+            {section === 'markets' && <MarketsSection store={activeStore} onStoreUpdated={handleStoreUpdated} />}
             {section === 'connectors' && <ConnectorsHubSection store={activeStore} />}
             {section === 'integrations' && <IntegrationsAutomationSection store={activeStore} />}
             {section === 'settings' && <SettingsSection store={activeStore} onStoreUpdated={handleStoreUpdated} />}

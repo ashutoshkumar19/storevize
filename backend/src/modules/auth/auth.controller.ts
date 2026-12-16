@@ -88,4 +88,13 @@ export class AuthController {
   ) {
     return this.authService.inviteTeamMember(req.merchantUser!, storeId, body);
   }
+
+  @UseGuards(MerchantAuthGuard)
+  @Patch('currencies')
+  updateCurrencies(
+    @Req() req: AuthedRequest,
+    @Body() body: { rates?: Array<{ code: string; rateFromBase: number; symbol?: string; name?: string }> },
+  ) {
+    return this.authService.updateCurrencies(req.merchantUser!, body);
+  }
 }

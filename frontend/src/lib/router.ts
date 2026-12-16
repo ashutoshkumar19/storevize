@@ -11,6 +11,7 @@ const ADMIN_SECTIONS = new Set<AdminSection>([
   'b2b',
   'themes',
   'domains',
+  'markets',
   'connectors',
   'integrations',
   'settings',

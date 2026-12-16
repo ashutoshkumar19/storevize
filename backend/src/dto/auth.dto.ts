@@ -75,7 +75,19 @@ export const updateStoreSchema = z.object({
   defaultCurrency: z.string().min(3).max(3).optional(),
   supportedCurrencies: z.array(z.string().min(3).max(3)).max(20).optional(),
   defaultLocale: z.string().min(2).max(10).optional(),
-  supportedLocales: z.array(z.string().min(2).max(10)).max(20).optional(),
+  supportedLocales: z.array(z.string().min(2).max(12)).max(40).optional(),
+  supportedCountries: z.array(z.string().min(2).max(3)).max(60).optional(),
+  showRegionSelector: z.boolean().optional(),
+  socialLogins: z
+    .record(
+      z.enum(['google', 'facebook', 'instagram', 'x', 'apple']),
+      z.object({
+        enabled: z.boolean(),
+        clientId: z.string().max(240).optional(),
+        clientSecret: z.string().max(240).optional(),
+      }),
+    )
+    .optional(),
   timezone: z.string().min(2).max(60).optional(),
   customDomain: z
     .string()

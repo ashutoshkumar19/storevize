@@ -35,6 +35,10 @@ class AppErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBou
     return { hasError: true, message: error?.message || 'Unexpected UI error' };
   }
 
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error('[StoreVize ErrorBoundary]', error, info);
+  }
+
   render() {
     if (this.state.hasError) {
       return (
@@ -44,6 +48,11 @@ class AppErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBou
             <p className="text-sm text-[#5C6B7A]">
               An unexpected error interrupted this screen. Your store data remains safely stored.
             </p>
+            {this.state.message && (
+              <p className="text-xs font-mono text-red-600 bg-red-50 border border-red-200 rounded px-2.5 py-1.5 break-words">
+                {this.state.message}
+              </p>
+            )}
             <button
               type="button"
               onClick={() => {

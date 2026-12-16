@@ -79,8 +79,45 @@ export class StorefrontRepository {
       ),
       shippingZones: this.baseRepo.findAll('shippingZones', (z) => z.storeId === store.id && z.tenantId === store.tenantId),
       paymentGateways: this.baseRepo.findAll('paymentGateways', (pg) => pg.storeId === store.id && pg.enabled),
-      currencies: this.baseRepo.findAll('currencies', (c) => store.supportedCurrencies.includes(c.code)),
+      currencies: this.baseRepo.findAll(
+        'currencies',
+        (c) => store.supportedCurrencies.includes(c.code) || c.code === store.defaultCurrency,
+      ),
     };
+  }
+
+  getAllCurrencies() {
+    return this.baseRepo.findAll('currencies');
+  }
+
+  findActiveProductsByStore(storeId: string, tenantId: string) {
+    return this.baseRepo.findAll(
+      'products',
+      (p) => p.storeId === storeId && p.tenantId === tenantId && p.status === 'active',
+    );
+  }
+
+  findCustomerByEmail(storeId: string, tenantId: string, email: string) {
+    const norm = email.trim().toLowerCase();
+    return this.baseRepo.findOne(
+      'customers',
+      (c) => c.storeId === storeId && c.tenantId === tenantId && c.email.toLowerCase() === norm,
+    );
+  }
+
+  findCustomerById(storeId: string, tenantId: string, customerId: string) {
+    return this.baseRepo.findOne(
+      'customers',
+      (c) => c.storeId === storeId && c.tenantId === tenantId && c.id === customerId,
+    );
+  }
+
+  findReturnsByStoreAndOrders(storeId: string, orderIds: Set<string>) {
+    return this.baseRepo.findAll('returns', (r) => r.storeId === storeId && orderIds.has(r.orderId));
+  }
+
+  findSubscriptionsByCustomer(storeId: string, customerId: string) {
+    return this.baseRepo.findAll('subscriptions', (s) => s.storeId === storeId && s.customerId === customerId);
   }
 
   findActiveProduct(productId: string, storeId: string, tenantId: string) {

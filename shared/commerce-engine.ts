@@ -34,6 +34,24 @@ export function convertCurrency(amountBase: number, rateFromBase: number): numbe
   return roundMoney(amountBase * rateFromBase);
 }
 
+/**
+ * Computes the exchange rate from a store's base currency (e.g. INR) to a target
+ * display/checkout currency (e.g. USD) using currency rates normalized to USD.
+ */
+export function computeRelativeExchangeRate(
+  baseCurrencyCode: string,
+  targetCurrencyCode: string,
+  currencies: readonly CurrencyRate[],
+): number {
+  const baseCode = (baseCurrencyCode || 'USD').toUpperCase();
+  const targetCode = (targetCurrencyCode || baseCode).toUpperCase();
+  if (baseCode === targetCode) return 1;
+  const baseRate = currencies.find((c) => c.code === baseCode)?.rateFromBase ?? 1;
+  const targetRate = currencies.find((c) => c.code === targetCode)?.rateFromBase ?? 1;
+  if (!Number.isFinite(baseRate) || baseRate <= 0 || !Number.isFinite(targetRate) || targetRate <= 0) return 1;
+  return Number((targetRate / baseRate).toFixed(6));
+}
+
 export function formatMoney(amount: number, currencyCode = 'USD', locale?: string): string {
   const code = (currencyCode || 'USD').toUpperCase();
   const resolvedLocale =

@@ -32,8 +32,10 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SafeImage } from '../../components/ui/Primitives';
+import { RegionSelectorPopover } from '../../components/storefront/RegionSelectorPopover';
+import { ShopperAccountPortal } from '../../components/storefront/ShopperAccountPortal';
 import { apiRequest } from '../../lib/api';
-import { formatMoney as formatCurrencyMoney, summarizeProductOptions, type CheckoutQuoteResult } from '../../../../shared/commerce-engine';
+import { computeRelativeExchangeRate, formatMoney as formatCurrencyMoney, summarizeProductOptions, type CheckoutQuoteResult } from '../../../../shared/commerce-engine';
 import type {
   Category,
   CmsPage,
@@ -202,6 +204,7 @@ export function StorefrontEngine({
   const [cartOpen, setCartOpen] = useState(false);
 
   // Localization & currency
+  const [shipCountry, setShipCountry] = useState('IN');
   const [locale, setLocale] = useState('en-US');
   const [currencyCode, setCurrencyCode] = useState('USD');
   const [previewThemeOverride, setPreviewThemeOverride] = useState<ThemeId | null>(null);
@@ -211,6 +214,9 @@ export function StorefrontEngine({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc' | 'rating'>('featured');
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const [minPriceFilter, setMinPriceFilter] = useState('');
+  const [maxPriceFilter, setMaxPriceFilter] = useState('');
 
   // PDP state
   const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(undefined);
@@ -282,8 +288,14 @@ export function StorefrontEngine({
           `/storefront/${encodeURIComponent(slug)}${loc ? `?locale=${encodeURIComponent(loc)}` : ''}`,
         );
         setData(res);
+        setShipCountry((prev) =>
+          res.store.supportedCountries?.includes(prev) ? prev : res.store.country || 'IN',
+        );
         setCurrencyCode((prev) =>
           res.currencies.some((c) => c.code === prev) ? prev : res.store.defaultCurrency || 'USD',
+        );
+        setLocale((prev) =>
+          res.store.supportedLocales?.includes(prev) ? prev : res.store.defaultLocale || 'en-US',
         );
         const firstMethod = res.shippingZones[0]?.methods[0]?.id || '';
         const firstPay = (res.paymentGateways[0]?.provider || 'cod') as typeof checkoutForm.paymentProvider;
@@ -381,12 +393,17 @@ export function StorefrontEngine({
     );
   }, [data, currencyCode]);
 
+  const relativeExchangeRate = useMemo(() => {
+    if (!data) return 1;
+    return computeRelativeExchangeRate(data.store?.defaultCurrency || 'USD', activeCurrency.code, data.currencies || []);
+  }, [data, activeCurrency.code]);
+
   const formatMoney = useCallback(
     (baseAmount: number) => {
-      const converted = baseAmount * (activeCurrency.rateFromBase || 1);
+      const converted = baseAmount * relativeExchangeRate;
       return formatCurrencyMoney(converted, activeCurrency.code, activeCurrency.code === 'INR' ? 'en-IN' : undefined);
     },
-    [activeCurrency],
+    [activeCurrency.code, relativeExchangeRate],
   );
 
   const formatOrderAmount = useCallback((alreadyConvertedAmount: number, code: string) => {
@@ -497,12 +514,23 @@ export function StorefrontEngine({
           p.tags.some((t) => t.toLowerCase().includes(q)),
       );
     }
+    if (inStockOnly) {
+      list = list.filter((p) => p.stock - p.reservedStock > 0);
+    }
+    const minVal = minPriceFilter.trim() ? Number(minPriceFilter) : undefined;
+    const maxVal = maxPriceFilter.trim() ? Number(maxPriceFilter) : undefined;
+    if (minVal !== undefined && Number.isFinite(minVal)) {
+      list = list.filter((p) => p.price * relativeExchangeRate >= minVal);
+    }
+    if (maxVal !== undefined && Number.isFinite(maxVal)) {
+      list = list.filter((p) => p.price * relativeExchangeRate <= maxVal);
+    }
     if (sortBy === 'price-asc') list.sort((a, b) => a.price - b.price);
     else if (sortBy === 'price-desc') list.sort((a, b) => b.price - a.price);
     else if (sortBy === 'rating') list.sort((a, b) => b.rating - a.rating);
     else list.sort((a, b) => Number(b.featured) - Number(a.featured));
     return list;
-  }, [data, selectedCategory, searchQuery, sortBy]);
+  }, [data, selectedCategory, searchQuery, sortBy, inStockOnly, minPriceFilter, maxPriceFilter, relativeExchangeRate]);
 
   const openProduct = (product: Product) => {
     setSelectedVariantId(product.variants[0]?.id);
@@ -863,7 +891,7 @@ export function StorefrontEngine({
             <div className="mt-auto pt-1 flex items-center justify-between gap-2">
               <div>
                 <p className={`font-mono-tabular text-lg font-semibold ${theme.textPrimary}`}>{formatMoney(product.price)}</p>
-                <p className={`text-[11px] ${theme.textMuted} font-mono-tabular`}>★ {product.rating.toFixed(1)} ({product.reviewCount})</p>
+                <p className={`text-[11px] ${theme.textMuted} font-mono-tabular`}>★ {Number(product.rating ?? 0).toFixed(1)} ({product.reviewCount ?? 0})</p>
               </div>
               <button
                 type="button"
@@ -1043,7 +1071,7 @@ export function StorefrontEngine({
               <span>{categories.find((c) => c.id === product.categoryId)?.name || 'Catalog'}</span>
               <span className="inline-flex items-center gap-1 font-mono-tabular text-amber-600">
                 <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                {product.rating.toFixed(1)}
+                {Number(product.rating ?? 0).toFixed(1)}
               </span>
             </div>
             <button type="button" onClick={() => openProduct(product)} className={`text-left ${theme.headingFont} text-sm font-semibold ${theme.textPrimary} mt-1 hover:underline`}>
@@ -1153,7 +1181,7 @@ export function StorefrontEngine({
           </div>
           <div className="pt-2.5 flex items-center justify-between text-xs">
             <span className={`${theme.textMuted} font-mono-tabular`}>
-              {outOfStock ? 'Sold out' : `★ ${product.rating.toFixed(1)}`}
+              {outOfStock ? 'Sold out' : `★ ${Number(product.rating ?? 0).toFixed(1)}`}
             </span>
             <button
               type="button"
@@ -1252,7 +1280,7 @@ export function StorefrontEngine({
             <div>
               <div className={`flex items-center justify-between gap-2 text-[11px] font-mono-tabular ${theme.textMuted}`}>
                 <span className="truncate">{product.sku}</span>
-                <span className="shrink-0">★ {product.rating.toFixed(1)}</span>
+                <span className="shrink-0">★ {Number(product.rating ?? 0).toFixed(1)}</span>
               </div>
               <button
                 type="button"
@@ -2609,34 +2637,46 @@ export function StorefrontEngine({
                 <Search className="w-4 h-4" />
               </button>
             )}
-            {effectiveThemeConfig?.headerShowCurrency !== false && (
-              <select
-                aria-label="Currency"
-                value={currencyCode}
-                onChange={(e) => setCurrencyCode(e.target.value)}
-                className={`text-xs bg-transparent border ${theme.borderClass} px-2 py-1 ${theme.textPrimary} ${btnRadius}`}
-              >
-                {currencies.map((c) => (
-                  <option key={c.code} value={c.code} className="text-slate-900">
-                    {c.code} {c.symbol}
-                  </option>
-                ))}
-              </select>
-            )}
-            {effectiveThemeConfig?.headerShowLocale !== false && (
-              <select
-                aria-label="Language"
-                value={locale}
-                onChange={(e) => setLocale(e.target.value)}
-                className={`hidden sm:block text-xs bg-transparent border ${theme.borderClass} px-2 py-1 ${theme.textPrimary} ${btnRadius}`}
-              >
-                {(store.supportedLocales.length ? store.supportedLocales : ['en-US', 'fr-FR', 'de-DE', 'es-ES']).map((loc) => (
-                  <option key={loc} value={loc} className="text-slate-900">
-                    {loc.split('-')[0].toUpperCase()}
-                  </option>
-                ))}
-              </select>
-            )}
+            <RegionSelectorPopover
+              store={store}
+              country={shipCountry}
+              locale={locale}
+              currency={activeCurrency.code}
+              themeStyle={{
+                surfaceBg: theme.surfaceBg,
+                pageBg: theme.pageBg,
+                borderClass: theme.borderClass,
+                textPrimary: theme.textPrimary,
+                textMuted: theme.textMuted,
+                isDark: theme.isDark,
+                primaryColor,
+                primaryFg,
+                btnRadius,
+                uiLibrary: effectiveUiLibrary,
+                headerTextColor: effectiveThemeConfig.headerTextColor,
+              }}
+              onSave={(next) => {
+                setShipCountry(next.country);
+                setLocale(next.locale);
+                setCurrencyCode(next.currency);
+                setCheckoutForm((f) => ({
+                  ...f,
+                  country: next.country,
+                }));
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => setSubPage({ kind: 'account' })}
+              aria-label="Sign in or manage shopper account"
+              style={effectiveThemeConfig.headerTextColor ? { color: effectiveThemeConfig.headerTextColor } : undefined}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 border ${theme.borderClass} text-xs font-medium ${
+                effectiveThemeConfig.headerTextColor ? '' : theme.textPrimary
+              } hover:opacity-80 ${btnRadius}`}
+            >
+              <User className="w-3.5 h-3.5" />
+              <span>Sign In</span>
+            </button>
             <button
               type="button"
               onClick={() => setCartOpen(true)}
@@ -3010,6 +3050,31 @@ export function StorefrontEngine({
                     className={`pl-9 pr-3 py-2 text-sm border ${theme.borderClass} ${theme.surfaceBg} ${theme.textPrimary} ${btnRadius} w-56`}
                   />
                 </div>
+                <input
+                  type="number"
+                  min="0"
+                  value={minPriceFilter}
+                  onChange={(e) => setMinPriceFilter(e.target.value)}
+                  placeholder={`Min ${activeCurrency.symbol}`}
+                  className={`px-2.5 py-2 text-xs border ${theme.borderClass} ${theme.surfaceBg} ${theme.textPrimary} ${btnRadius} w-24`}
+                />
+                <input
+                  type="number"
+                  min="0"
+                  value={maxPriceFilter}
+                  onChange={(e) => setMaxPriceFilter(e.target.value)}
+                  placeholder={`Max ${activeCurrency.symbol}`}
+                  className={`px-2.5 py-2 text-xs border ${theme.borderClass} ${theme.surfaceBg} ${theme.textPrimary} ${btnRadius} w-24`}
+                />
+                <label className={`inline-flex items-center gap-1.5 text-xs ${theme.textPrimary} cursor-pointer`}>
+                  <input
+                    type="checkbox"
+                    checked={inStockOnly}
+                    onChange={(e) => setInStockOnly(e.target.checked)}
+                    className="rounded"
+                  />
+                  In Stock
+                </label>
                 <select
                   aria-label="Sort products"
                   value={sortBy}
@@ -3122,7 +3187,7 @@ export function StorefrontEngine({
                       </span>
                     )}
                     <span className={`text-xs ${theme.textMuted}`}>
-                      ★ {activeProduct.rating.toFixed(1)} ({activeProduct.reviewCount} reviews)
+                      ★ {Number(activeProduct.rating ?? 0).toFixed(1)} ({activeProduct.reviewCount ?? 0} reviews)
                     </span>
                   </div>
                 </div>
@@ -3790,7 +3855,35 @@ export function StorefrontEngine({
 
         {/* CUSTOMER ACCOUNT, ORDER TRACKING & B2B QUOTE */}
         {subPage.kind === 'account' && (
-          <section className="max-w-6xl mx-auto px-6 py-12 grid grid-cols-1 lg:grid-cols-12 gap-10">
+          <section className="max-w-6xl mx-auto px-6 py-12 space-y-10">
+            <ShopperAccountPortal
+              store={store}
+              activeCurrency={activeCurrency.code}
+              onReorder={(order) => {
+                for (const item of order.items) {
+                  const liveProd = data?.products.find((p) => p.id === item.productId);
+                  const baseUnitPrice = liveProd
+                    ? liveProd.price
+                    : item.unitPrice / (order.exchangeRateToBase || 1);
+                  addToCart(
+                    slug,
+                    {
+                      productId: item.productId,
+                      variantId: item.variantId,
+                      selectedOptions: item.selectedOptions,
+                      title: item.title,
+                      sku: item.sku,
+                      price: baseUnitPrice,
+                      image: liveProd?.images[0],
+                    },
+                    item.quantity,
+                  );
+                }
+                setCartOpen(true);
+                pushToast('success', `Added ${order.items.length} item(s) from #${order.orderNumber} to your bag.`);
+              }}
+            />
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
             <div className="lg:col-span-7 space-y-6">
               <div>
                 <h1 className={`${theme.headingFont} text-3xl flex items-center gap-2`}>
@@ -3935,6 +4028,7 @@ export function StorefrontEngine({
                 Submit Quote Request
               </button>
             </form>
+            </div>
           </section>
         )}
 

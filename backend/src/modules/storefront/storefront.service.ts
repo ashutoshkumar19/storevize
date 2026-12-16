@@ -1,12 +1,14 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
-import { calculateCheckoutTotals, evaluateAutomationRule, roundMoney } from '../../../../shared/commerce-engine';
+import crypto from 'node:crypto';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional, UnauthorizedException } from '@nestjs/common';
+import { calculateCheckoutTotals, computeRelativeExchangeRate, convertCurrency, evaluateAutomationRule, roundMoney } from '../../../../shared/commerce-engine';
 import { CURRENCY_DEFAULTS, ID_PREFIXES } from '../../../../shared/constants';
-import type { Order } from '../../../../shared/types';
+import type { Order, SocialLoginProviderId, Store } from '../../../../shared/types';
 import { makeId, makeNumericCode, parseDto } from '../../common/validation.util';
 import { CACHE_CONFIG, PAYMENT_GATEWAY_CONFIG, SERVER_CONFIG } from '../../config/backend.config';
 import { StorefrontCacheService } from '../../core/cache/storefront-cache.service';
-import { buildThemePreset } from '../../core/database/seed-data';
+import { buildThemePreset, hashPassword } from '../../core/database/seed-data';
 import { MetricsService } from '../../core/observability/metrics.service';
+import { getServerSigningSecret } from '../../core/security/runtime-secret';
 import { VaultService } from '../../core/security/vault.service';
 import { AuthService } from '../auth/auth.service';
 import {
@@ -170,8 +172,17 @@ export class StorefrontService {
       }),
     );
 
+    const sanitizedSocialLogins: Store['socialLogins'] = {};
+    for (const pid of ['google', 'facebook', 'instagram', 'x', 'apple'] as const) {
+      const cfg = store.socialLogins?.[pid];
+      if (cfg?.enabled) {
+        sanitizedSocialLogins[pid] = { enabled: true };
+      }
+    }
+    const publicStore: Store = { ...store, socialLogins: sanitizedSocialLogins };
+
     const payload = {
-      store,
+      store: publicStore,
       themeConfig,
       categories: bundle.categories,
       products,
@@ -218,7 +229,10 @@ export class StorefrontService {
       throw new BadRequestException('Cart is empty.');
     }
 
-    const currency = this.storefrontRepo.findCurrencyByCode(body.currencyCode || store.defaultCurrency);
+    const targetCode = (body.currencyCode || store.defaultCurrency).toUpperCase();
+    const allCurrencies = this.storefrontRepo.getAllCurrencies();
+    const currency = this.storefrontRepo.findCurrencyByCode(targetCode) ?? this.storefrontRepo.findCurrencyByCode(store.defaultCurrency);
+    const exchangeRate = computeRelativeExchangeRate(store.defaultCurrency, targetCode, allCurrencies);
     const giftCard = body.giftCardCode
       ? this.storefrontRepo.findGiftCardByCode(store.id, store.tenantId, body.giftCardCode)
       : null;
@@ -236,6 +250,7 @@ export class StorefrontService {
       taxRules: rules.taxRules,
       taxInclusivePricing: store.taxInclusivePricing,
       currency,
+      exchangeRate,
     });
 
     return { quote };
@@ -280,7 +295,9 @@ export class StorefrontService {
             return { product, variantId: it.variantId, quantity: it.quantity, selectedOptions: it.selectedOptions };
           });
 
-          const currency = draft.currencies.find((c) => c.code === (data.currencyCode || store.defaultCurrency));
+          const targetCode = (data.currencyCode || store.defaultCurrency).toUpperCase();
+          const currency = draft.currencies.find((c) => c.code === targetCode) ?? draft.currencies.find((c) => c.code === store.defaultCurrency);
+          const exchangeRate = computeRelativeExchangeRate(store.defaultCurrency, targetCode, draft.currencies);
           const giftCard = data.giftCardCode
             ? draft.giftCards.find(
                 (g) =>
@@ -302,6 +319,7 @@ export class StorefrontService {
             taxRules: draft.taxRules.filter((t) => t.storeId === store.id && t.tenantId === store.tenantId),
             taxInclusivePricing: store.taxInclusivePricing,
             currency,
+            exchangeRate,
           });
 
           const now = new Date().toISOString();
@@ -921,5 +939,601 @@ export class StorefrontService {
     );
 
     return { ok: true, productIds };
+  }
+
+  /**
+   * Server-side faceted product search & filtering with currency-aware price filtering.
+   */
+  async searchProducts(
+    slug: string,
+    query: {
+      q?: string;
+      categoryId?: string;
+      minPrice?: number;
+      maxPrice?: number;
+      inStock?: boolean;
+      sort?: string;
+      currencyCode?: string;
+      limit?: number;
+    },
+  ) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+
+    const allCurrencies = this.storefrontRepo.getAllCurrencies();
+    const targetCurrency = (query.currencyCode || store.defaultCurrency).toUpperCase();
+    const exchangeRate = computeRelativeExchangeRate(store.defaultCurrency, targetCurrency, allCurrencies);
+
+    const allActive = this.storefrontRepo.findActiveProductsByStore(store.id, store.tenantId);
+    const q = (query.q || '').trim().toLowerCase();
+
+    const textFiltered = q
+      ? allActive.filter(
+          (p) =>
+            p.title.toLowerCase().includes(q) ||
+            p.description.toLowerCase().includes(q) ||
+            p.sku.toLowerCase().includes(q) ||
+            p.tags.some((t) => t.toLowerCase().includes(q)),
+        )
+      : allActive;
+
+    const categoryCounts: Record<string, number> = {};
+    let minBase = Infinity;
+    let maxBase = 0;
+    let inStockCount = 0;
+
+    for (const p of textFiltered) {
+      if (p.categoryId) categoryCounts[p.categoryId] = (categoryCounts[p.categoryId] || 0) + 1;
+      if (p.price < minBase) minBase = p.price;
+      if (p.price > maxBase) maxBase = p.price;
+      if (p.stock - p.reservedStock > 0) inStockCount += 1;
+    }
+
+    let filtered = textFiltered.filter((p) => {
+      if (query.categoryId && query.categoryId !== 'all' && p.categoryId !== query.categoryId) return false;
+      if (query.inStock && p.stock - p.reservedStock <= 0) return false;
+      const convertedPrice = convertCurrency(p.price, exchangeRate);
+      if (query.minPrice !== undefined && Number.isFinite(query.minPrice) && convertedPrice < query.minPrice) return false;
+      if (query.maxPrice !== undefined && Number.isFinite(query.maxPrice) && convertedPrice > query.maxPrice) return false;
+      return true;
+    });
+
+    const sort = query.sort || 'featured';
+    if (sort === 'price_asc') filtered = [...filtered].sort((a, b) => a.price - b.price);
+    else if (sort === 'price_desc') filtered = [...filtered].sort((a, b) => b.price - a.price);
+    else if (sort === 'rating') filtered = [...filtered].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    else if (sort === 'newest') filtered = [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const limit = Math.max(1, Math.min(200, Math.floor(query.limit || 100)));
+    return {
+      products: filtered.slice(0, limit),
+      total: filtered.length,
+      currency: targetCurrency,
+      exchangeRate,
+      facets: {
+        categories: categoryCounts,
+        inStockCount,
+        minPrice: minBase === Infinity ? 0 : convertCurrency(minBase, exchangeRate),
+        maxPrice: convertCurrency(maxBase, exchangeRate),
+      },
+    };
+  }
+
+  private signShopperToken(customerId: string, storeId: string, email: string): string {
+    const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const payload = Buffer.from(JSON.stringify({ customerId, storeId, email, exp, role: 'shopper' })).toString('base64url');
+    const sig = crypto.createHmac('sha256', getServerSigningSecret()).update(payload).digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  private verifyShopperToken(authHeader: string | undefined, storeId: string): { customerId: string; email: string } {
+    const raw = authHeader?.replace(/^Bearer\s+/i, '').trim() || '';
+    const parts = raw.split('.');
+    if (parts.length !== 2) throw new UnauthorizedException('Please sign in to your shopper account.');
+    const [payload, sig] = parts;
+    const expectedSig = crypto.createHmac('sha256', getServerSigningSecret()).update(payload).digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      throw new UnauthorizedException('Invalid shopper session token.');
+    }
+    let parsed: { customerId: string; storeId: string; email: string; exp: number; role: string };
+    try {
+      parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+    } catch {
+      throw new UnauthorizedException('Invalid shopper session token.');
+    }
+    if (parsed.role !== 'shopper' || parsed.storeId !== storeId || parsed.exp < Date.now()) {
+      throw new UnauthorizedException('Shopper session expired. Please sign in again.');
+    }
+    return { customerId: parsed.customerId, email: parsed.email };
+  }
+
+  async registerShopper(slug: string, body: { name?: string; email?: string; password?: string; phone?: string }) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const email = (body.email || '').trim().toLowerCase();
+    const name = (body.name || '').trim();
+    const password = body.password || '';
+    if (!email || !email.includes('@')) throw new BadRequestException('Valid email is required.');
+    if (!name) throw new BadRequestException('Full name is required.');
+    if (password.length < 6) throw new BadRequestException('Password must be at least 6 characters.');
+
+    const { hash, salt } = hashPassword(password);
+    const customer = await this.storefrontRepo.runTransaction((draft) => {
+      const existing = draft.customers.find(
+        (c) => c.storeId === store.id && c.tenantId === store.tenantId && c.email.toLowerCase() === email,
+      );
+      if (existing && existing.passwordHash) {
+        throw new ConflictException('An account with this email already exists. Please sign in.');
+      }
+      if (existing) {
+        existing.name = name;
+        existing.phone = body.phone?.trim() || existing.phone;
+        existing.passwordHash = hash;
+        existing.passwordSalt = salt;
+        return existing;
+      }
+      const next = {
+        id: makeId(ID_PREFIXES.CUSTOMER),
+        storeId: store.id,
+        tenantId: store.tenantId,
+        email,
+        name,
+        phone: body.phone?.trim() || '',
+        group: 'retail' as const,
+        tags: ['account'],
+        notes: '',
+        storeCredit: 0,
+        loyaltyPoints: 50,
+        addresses: [],
+        totalSpent: 0,
+        orderCount: 0,
+        passwordHash: hash,
+        passwordSalt: salt,
+        createdAt: new Date().toISOString(),
+      };
+      draft.customers.push(next);
+      return next;
+    });
+
+    const token = this.signShopperToken(customer.id, store.id, customer.email);
+    const { passwordHash: _h, passwordSalt: _s, ...safeCustomer } = customer;
+    return { token, customer: safeCustomer };
+  }
+
+  async loginShopper(slug: string, body: { email?: string; password?: string }) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const email = (body.email || '').trim().toLowerCase();
+    const password = body.password || '';
+    const customer = this.storefrontRepo.findCustomerByEmail(store.id, store.tenantId, email);
+    if (!customer || !customer.passwordHash || !customer.passwordSalt) {
+      throw new UnauthorizedException('Invalid email or password.');
+    }
+    const candidate = hashPassword(password, customer.passwordSalt).hash;
+    if (candidate !== customer.passwordHash) {
+      throw new UnauthorizedException('Invalid email or password.');
+    }
+    const token = this.signShopperToken(customer.id, store.id, customer.email);
+    const { passwordHash: _h, passwordSalt: _s, ...safeCustomer } = customer;
+    return { token, customer: safeCustomer };
+  }
+
+  getShopperProfile(slug: string, authHeader: string | undefined) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const session = this.verifyShopperToken(authHeader, store.id);
+    const customer = this.storefrontRepo.findCustomerById(store.id, store.tenantId, session.customerId);
+    if (!customer) throw new UnauthorizedException('Customer account not found.');
+
+    const orders = this.storefrontRepo.findCustomerOrders(store.id, store.tenantId, customer.email.toLowerCase());
+    const orderIds = new Set(orders.map((o) => o.id));
+    const returns = this.storefrontRepo.findReturnsByStoreAndOrders(store.id, orderIds);
+    const subscriptions = this.storefrontRepo.findSubscriptionsByCustomer(store.id, customer.id);
+
+    const { passwordHash: _h, passwordSalt: _s, ...safeCustomer } = customer;
+    return { customer: safeCustomer, orders, returns, subscriptions };
+  }
+
+  async updateShopperAddresses(
+    slug: string,
+    authHeader: string | undefined,
+    body: { addresses: Array<{ label: string; line1: string; city: string; region: string; postalCode: string; country: string }> },
+  ) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const session = this.verifyShopperToken(authHeader, store.id);
+    const addresses = Array.isArray(body.addresses) ? body.addresses.slice(0, 10) : [];
+
+    const customer = await this.storefrontRepo.runTransaction((draft) => {
+      const target = draft.customers.find((c) => c.id === session.customerId && c.storeId === store.id);
+      if (!target) throw new UnauthorizedException('Customer account not found.');
+      target.addresses = addresses.map((a) => ({
+        label: String(a.label || 'Address').slice(0, 40),
+        line1: String(a.line1 || '').slice(0, 180),
+        city: String(a.city || '').slice(0, 80),
+        region: String(a.region || '').slice(0, 80),
+        postalCode: String(a.postalCode || '').slice(0, 20),
+        country: String(a.country || store.country || 'IN').slice(0, 3),
+      }));
+      return target;
+    });
+    const { passwordHash: _h, passwordSalt: _s, ...safeCustomer } = customer;
+    return { customer: safeCustomer };
+  }
+
+  async requestShopperReturn(
+    slug: string,
+    authHeader: string | undefined,
+    body: { orderId: string; reason: string },
+  ) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const session = this.verifyShopperToken(authHeader, store.id);
+
+    const rma = await this.storefrontRepo.runTransaction((draft) => {
+      const order = draft.orders.find(
+        (o) =>
+          o.id === body.orderId &&
+          o.storeId === store.id &&
+          (o.customerId === session.customerId || o.customerEmail.toLowerCase() === session.email.toLowerCase()),
+      );
+      if (!order) throw new NotFoundException('Order not found for your account.');
+      const next = {
+        id: makeId('rma_'),
+        storeId: store.id,
+        tenantId: store.tenantId,
+        rmaNumber: makeNumericCode('RMA-', 1000, 9999),
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        customerName: order.customerName,
+        reason: (body.reason || 'Customer return request').trim().slice(0, 300),
+        type: 'refund' as const,
+        status: 'requested' as const,
+        refundAmount: order.total,
+        restockItems: true,
+        createdAt: new Date().toISOString(),
+      };
+      draft.returns.unshift(next);
+      return next;
+    });
+    return { returnRequest: rma };
+  }
+
+  private resolveOAuthCredentials(store: Store, provider: SocialLoginProviderId): { clientId: string; clientSecret: string } {
+    const cfg = store.socialLogins?.[provider];
+    const envMap: Record<SocialLoginProviderId, { id: string; secret: string }> = {
+      google: { id: 'GOOGLE_OAUTH_CLIENT_ID', secret: 'GOOGLE_OAUTH_CLIENT_SECRET' },
+      facebook: { id: 'FACEBOOK_APP_ID', secret: 'FACEBOOK_APP_SECRET' },
+      instagram: { id: 'INSTAGRAM_APP_ID', secret: 'INSTAGRAM_APP_SECRET' },
+      x: { id: 'X_OAUTH_CLIENT_ID', secret: 'X_OAUTH_CLIENT_SECRET' },
+      apple: { id: 'APPLE_CLIENT_ID', secret: 'APPLE_CLIENT_SECRET' },
+    };
+    return {
+      clientId: (cfg?.clientId || process.env[envMap[provider].id] || '').trim(),
+      clientSecret: (cfg?.clientSecret || process.env[envMap[provider].secret] || '').trim(),
+    };
+  }
+
+  private signOAuthState(payload: {
+    storeId: string;
+    slug: string;
+    provider: SocialLoginProviderId;
+    codeVerifier: string;
+    exp: number;
+  }): string {
+    const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const sig = crypto.createHmac('sha256', getServerSigningSecret()).update(data).digest('base64url');
+    return `${data}.${sig}`;
+  }
+
+  private verifyOAuthState(state: string): {
+    storeId: string;
+    slug: string;
+    provider: SocialLoginProviderId;
+    codeVerifier: string;
+    exp: number;
+  } {
+    const parts = (state || '').split('.');
+    if (parts.length !== 2) throw new UnauthorizedException('Invalid OAuth state.');
+    const [data, sig] = parts;
+    const expected = crypto.createHmac('sha256', getServerSigningSecret()).update(data).digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      throw new UnauthorizedException('Invalid OAuth state signature.');
+    }
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf-8')) as {
+      storeId: string;
+      slug: string;
+      provider: SocialLoginProviderId;
+      codeVerifier: string;
+      exp: number;
+    };
+    if (parsed.exp < Date.now()) throw new UnauthorizedException('OAuth login session expired.');
+    return parsed;
+  }
+
+  getSocialAuthStartUrl(slug: string, providerRaw: string, baseOrigin: string): string {
+    const provider = providerRaw as SocialLoginProviderId;
+    if (!['google', 'facebook', 'instagram', 'x', 'apple'].includes(provider)) {
+      throw new BadRequestException('Unsupported social login provider.');
+    }
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    if (!store.socialLogins?.[provider]?.enabled) {
+      return `${baseOrigin}/s/${encodeURIComponent(slug)}/account?authError=${encodeURIComponent(`${provider} login is disabled for this store.`)}`;
+    }
+
+    const { clientId } = this.resolveOAuthCredentials(store, provider);
+    if (!clientId) {
+      return `${baseOrigin}/s/${encodeURIComponent(slug)}/account?authError=${encodeURIComponent(`${provider} OAuth credentials are not configured yet for this store.`)}`;
+    }
+
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+    const state = this.signOAuthState({
+      storeId: store.id,
+      slug: store.slug,
+      provider,
+      codeVerifier,
+      exp: Date.now() + 10 * 60 * 1000,
+    });
+    const redirectUri = `${baseOrigin}/api/v1/storefront/${encodeURIComponent(store.slug)}/auth/${provider}/callback`;
+
+    if (provider === 'google') {
+      const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      u.searchParams.set('client_id', clientId);
+      u.searchParams.set('redirect_uri', redirectUri);
+      u.searchParams.set('response_type', 'code');
+      u.searchParams.set('scope', 'openid email profile');
+      u.searchParams.set('state', state);
+      u.searchParams.set('code_challenge', codeChallenge);
+      u.searchParams.set('code_challenge_method', 'S256');
+      return u.toString();
+    }
+    if (provider === 'facebook') {
+      const u = new URL('https://www.facebook.com/v20.0/dialog/oauth');
+      u.searchParams.set('client_id', clientId);
+      u.searchParams.set('redirect_uri', redirectUri);
+      u.searchParams.set('response_type', 'code');
+      u.searchParams.set('scope', 'email,public_profile');
+      u.searchParams.set('state', state);
+      return u.toString();
+    }
+    if (provider === 'instagram') {
+      const u = new URL('https://api.instagram.com/oauth/authorize');
+      u.searchParams.set('client_id', clientId);
+      u.searchParams.set('redirect_uri', redirectUri);
+      u.searchParams.set('response_type', 'code');
+      u.searchParams.set('scope', 'user_profile');
+      u.searchParams.set('state', state);
+      return u.toString();
+    }
+    if (provider === 'x') {
+      const u = new URL('https://twitter.com/i/oauth2/authorize');
+      u.searchParams.set('client_id', clientId);
+      u.searchParams.set('redirect_uri', redirectUri);
+      u.searchParams.set('response_type', 'code');
+      u.searchParams.set('scope', 'users.read tweet.read');
+      u.searchParams.set('state', state);
+      u.searchParams.set('code_challenge', codeChallenge);
+      u.searchParams.set('code_challenge_method', 'S256');
+      return u.toString();
+    }
+    // Apple Sign-In
+    const u = new URL('https://appleid.apple.com/auth/authorize');
+    u.searchParams.set('client_id', clientId);
+    u.searchParams.set('redirect_uri', redirectUri);
+    u.searchParams.set('response_type', 'code');
+    u.searchParams.set('response_mode', 'form_post');
+    u.searchParams.set('scope', 'name email');
+    u.searchParams.set('state', state);
+    return u.toString();
+  }
+
+  async handleSocialAuthCallback(
+    slug: string,
+    providerRaw: string,
+    params: { code?: string; state?: string; error?: string; user?: string },
+    baseOrigin: string,
+  ): Promise<string> {
+    const provider = providerRaw as SocialLoginProviderId;
+    const errorRedirect = (msg: string) =>
+      `${baseOrigin}/s/${encodeURIComponent(slug)}/account?authError=${encodeURIComponent(msg)}`;
+
+    if (params.error) return errorRedirect(`Social sign-in cancelled: ${params.error}`);
+    if (!params.code || !params.state) return errorRedirect('Missing authorization code or state.');
+
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) return errorRedirect('Storefront not found.');
+
+    let verifiedState: ReturnType<StorefrontService['verifyOAuthState']>;
+    try {
+      verifiedState = this.verifyOAuthState(params.state);
+    } catch (err) {
+      return errorRedirect((err as Error).message);
+    }
+    if (verifiedState.storeId !== store.id || verifiedState.provider !== provider) {
+      return errorRedirect('OAuth state does not match this store.');
+    }
+
+    const { clientId, clientSecret } = this.resolveOAuthCredentials(store, provider);
+    if (!clientId || !clientSecret) {
+      return errorRedirect(`${provider} OAuth credentials are not configured.`);
+    }
+
+    const redirectUri = `${baseOrigin}/api/v1/storefront/${encodeURIComponent(store.slug)}/auth/${provider}/callback`;
+    let email = '';
+    let name = '';
+    let providerUserId = '';
+
+    const timeoutSignal = AbortSignal.timeout(10_000);
+    try {
+      if (provider === 'google') {
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          signal: timeoutSignal,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            code: params.code,
+            client_id: clientId,
+            client_secret: clientSecret,
+            redirect_uri: redirectUri,
+            grant_type: 'authorization_code',
+            code_verifier: verifiedState.codeVerifier,
+          }),
+        });
+        const tok = (await tokenRes.json()) as { access_token?: string };
+        if (!tok.access_token) throw new Error('Google token exchange failed.');
+        const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+          signal: timeoutSignal,
+          headers: { Authorization: `Bearer ${tok.access_token}` },
+        });
+        const prof = (await profileRes.json()) as { id?: string; email?: string; name?: string };
+        email = (prof.email || '').toLowerCase();
+        name = prof.name || email.split('@')[0] || 'Google Shopper';
+        providerUserId = prof.id || '';
+      } else if (provider === 'facebook') {
+        const tokenUrl = new URL('https://graph.facebook.com/v20.0/oauth/access_token');
+        tokenUrl.searchParams.set('client_id', clientId);
+        tokenUrl.searchParams.set('client_secret', clientSecret);
+        tokenUrl.searchParams.set('redirect_uri', redirectUri);
+        tokenUrl.searchParams.set('code', params.code);
+        const tok = (await (await fetch(tokenUrl, { signal: timeoutSignal })).json()) as { access_token?: string };
+        if (!tok.access_token) throw new Error('Facebook token exchange failed.');
+        const prof = (await (
+          await fetch(`https://graph.facebook.com/me?fields=id,name,email&access_token=${encodeURIComponent(tok.access_token)}`, {
+            signal: timeoutSignal,
+          })
+        ).json()) as { id?: string; email?: string; name?: string };
+        providerUserId = prof.id || '';
+        email = (prof.email || `fb_${providerUserId}@social.${store.slug}.local`).toLowerCase();
+        name = prof.name || 'Facebook Shopper';
+      } else if (provider === 'instagram') {
+        const tokRes = await fetch('https://api.instagram.com/oauth/access_token', {
+          method: 'POST',
+          signal: timeoutSignal,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            grant_type: 'authorization_code',
+            redirect_uri: redirectUri,
+            code: params.code,
+          }),
+        });
+        const tok = (await tokRes.json()) as { access_token?: string; user_id?: string | number };
+        if (!tok.access_token) throw new Error('Instagram token exchange failed.');
+        const prof = (await (
+          await fetch(`https://graph.instagram.com/me?fields=id,username&access_token=${encodeURIComponent(tok.access_token)}`, {
+            signal: timeoutSignal,
+          })
+        ).json()) as { id?: string; username?: string };
+        providerUserId = String(prof.id || tok.user_id || '');
+        name = prof.username || 'Instagram Shopper';
+        email = `ig_${providerUserId}@social.${store.slug}.local`;
+      } else if (provider === 'x') {
+        const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+        const tokRes = await fetch('https://api.twitter.com/2/oauth2/token', {
+          method: 'POST',
+          signal: timeoutSignal,
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Authorization: `Basic ${basic}`,
+          },
+          body: new URLSearchParams({
+            code: params.code,
+            grant_type: 'authorization_code',
+            redirect_uri: redirectUri,
+            code_verifier: verifiedState.codeVerifier,
+          }),
+        });
+        const tok = (await tokRes.json()) as { access_token?: string };
+        if (!tok.access_token) throw new Error('X token exchange failed.');
+        const profRes = await fetch('https://api.twitter.com/2/users/me', {
+          signal: timeoutSignal,
+          headers: { Authorization: `Bearer ${tok.access_token}` },
+        });
+        const prof = (await profRes.json()) as { data?: { id?: string; name?: string; username?: string } };
+        providerUserId = prof.data?.id || '';
+        name = prof.data?.name || prof.data?.username || 'X Shopper';
+        email = `x_${providerUserId}@social.${store.slug}.local`;
+      } else if (provider === 'apple') {
+        const tokRes = await fetch('https://appleid.apple.com/auth/token', {
+          method: 'POST',
+          signal: timeoutSignal,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            code: params.code,
+            grant_type: 'authorization_code',
+            redirect_uri: redirectUri,
+          }),
+        });
+        const tok = (await tokRes.json()) as { id_token?: string };
+        if (!tok.id_token) throw new Error('Apple token exchange failed.');
+        const idPayload = JSON.parse(Buffer.from(tok.id_token.split('.')[1] || '', 'base64url').toString('utf-8')) as {
+          sub?: string;
+          email?: string;
+        };
+        providerUserId = idPayload.sub || '';
+        email = (idPayload.email || `apple_${providerUserId}@social.${store.slug}.local`).toLowerCase();
+        if (params.user) {
+          try {
+            const uObj = JSON.parse(params.user) as { name?: { firstName?: string; lastName?: string } };
+            const full = `${uObj.name?.firstName || ''} ${uObj.name?.lastName || ''}`.trim();
+            if (full) name = full;
+          } catch {
+            // ignore malformed user json
+          }
+        }
+        if (!name) name = email.split('@')[0] || 'Apple Shopper';
+      }
+    } catch (err) {
+      return errorRedirect((err as Error).message || 'Social authentication failed.');
+    }
+
+    if (!email) return errorRedirect('Social provider did not return an account identifier.');
+
+    const customer = await this.storefrontRepo.runTransaction((draft) => {
+      const existing = draft.customers.find(
+        (c) =>
+          c.storeId === store.id &&
+          c.tenantId === store.tenantId &&
+          (c.email.toLowerCase() === email || (providerUserId && c.providerUserId === providerUserId && c.authProvider === provider)),
+      );
+      if (existing) {
+        existing.authProvider = provider;
+        if (providerUserId) existing.providerUserId = providerUserId;
+        return existing;
+      }
+      const next = {
+        id: makeId(ID_PREFIXES.CUSTOMER),
+        storeId: store.id,
+        tenantId: store.tenantId,
+        email,
+        name,
+        phone: '',
+        group: 'retail' as const,
+        tags: ['social', provider],
+        notes: '',
+        storeCredit: 0,
+        loyaltyPoints: 50,
+        addresses: [],
+        totalSpent: 0,
+        orderCount: 0,
+        authProvider: provider,
+        providerUserId,
+        createdAt: new Date().toISOString(),
+      };
+      draft.customers.push(next);
+      return next;
+    });
+
+    const token = this.signShopperToken(customer.id, store.id, customer.email);
+    return `${baseOrigin}/s/${encodeURIComponent(store.slug)}/account?shopperToken=${encodeURIComponent(token)}`;
   }
 }

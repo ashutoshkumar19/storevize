@@ -156,6 +156,14 @@ export interface CurrencyRate {
   source: 'manual' | 'ecb-feed' | 'rbi-feed';
 }
 
+export type SocialLoginProviderId = 'google' | 'facebook' | 'instagram' | 'x' | 'apple';
+
+export interface SocialLoginProviderConfig {
+  enabled: boolean;
+  clientId?: string;
+  clientSecret?: string;
+}
+
 export interface Store {
   id: string;
   tenantId: string;
@@ -171,6 +179,9 @@ export interface Store {
   supportedCurrencies: string[];
   defaultLocale: string;
   supportedLocales: string[];
+  supportedCountries?: string[];
+  showRegionSelector?: boolean;
+  socialLogins?: Partial<Record<SocialLoginProviderId, SocialLoginProviderConfig>>;
   timezone: string;
   customDomain: string;
   activeThemeId: ThemeId;
@@ -373,6 +384,10 @@ export interface Customer {
   companyId?: string;
   totalSpent: number;
   orderCount: number;
+  passwordHash?: string;
+  passwordSalt?: string;
+  authProvider?: 'email' | SocialLoginProviderId;
+  providerUserId?: string;
   createdAt: string;
 }
 

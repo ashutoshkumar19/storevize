@@ -5,6 +5,7 @@ import {
   calculateBundleStock,
   calculateCheckoutTotals,
   calculateOptionPriceDelta,
+  computeRelativeExchangeRate,
   computeStoreAnalytics,
   evaluateAutomationRule,
   formatMoney,
@@ -14,6 +15,7 @@ import {
   validateOrderTransition,
 } from './commerce-engine';
 import { ALL_THEMES, THEME_CARD_VARIANTS, THEME_HERO_LAYOUTS, VALID_THEME_IDS } from './theme-catalog';
+import { getCountryAndMajorCurrencies, getCountryAndMajorLocales, INDIAN_LOCALE_CODES } from './markets-catalog';
 import { getContrastRatio, getContrastTextColor } from './theme-utils';
 import { buildThemePreset } from '../backend/src/core/database/seed-data';
 import {
@@ -437,4 +439,28 @@ test('security helpers block javascript URLs and private SSRF hosts', () => {
   assert.equal(isPrivateOrLocalHostname('127.0.0.1'), true);
   assert.equal(isPrivateOrLocalHostname('169.254.169.254'), true);
   assert.equal(isPrivateOrLocalHostname('webhooks.partner.example'), false);
+});
+
+test('computeRelativeExchangeRate and sorted markets catalog handle Indian languages & currencies', () => {
+  const rates = [
+    { code: 'USD', symbol: '$', name: 'US Dollar', rateFromBase: 1, updatedAt: '', source: 'manual' as const },
+    { code: 'INR', symbol: '₹', name: 'Indian Rupee', rateFromBase: 83.5, updatedAt: '', source: 'manual' as const },
+    { code: 'EUR', symbol: '€', name: 'Euro', rateFromBase: 0.92, updatedAt: '', source: 'manual' as const },
+  ];
+  assert.equal(computeRelativeExchangeRate('INR', 'INR', rates), 1);
+  assert.equal(computeRelativeExchangeRate('USD', 'INR', rates), 83.5);
+  assert.equal(computeRelativeExchangeRate('INR', 'USD', rates), Number((1 / 83.5).toFixed(6)));
+  assert.equal(computeRelativeExchangeRate('INR', 'EUR', rates), Number((0.92 / 83.5).toFixed(6)));
+
+  assert.ok(INDIAN_LOCALE_CODES.length >= 23);
+  const locales = getCountryAndMajorLocales('IN', ['hi-IN', 'ta-IN', 'en-IN', 'bn-IN']);
+  assert.deepEqual(
+    locales.map((l) => l.code),
+    ['bn-IN', 'en-IN', 'hi-IN', 'ta-IN'],
+  );
+  const currencies = getCountryAndMajorCurrencies('IN', ['USD', 'INR', 'EUR', 'AED']);
+  assert.deepEqual(
+    currencies.map((c) => c.code),
+    ['AED', 'EUR', 'INR', 'USD'],
+  );
 });
