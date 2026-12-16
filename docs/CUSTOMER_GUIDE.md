@@ -86,8 +86,8 @@ Every backend domain module strictly enforces:
 - **Docker Engine 24+** and **Docker Compose v2** (for containerized setup or PostgreSQL/Redis/Silo)
 - **Git**
 
-### Option A: Fast Local Developer Mode (Zero External Services Needed)
-Ideal for evaluating StoreVize or developing features locally. When `DATABASE_URL` is omitted, StoreVize automatically uses its resilient local disk adapter (`.data/storevize.json`) while running the full NestJS API and Vite dev server on port `3000`.
+### Option A: Local Developer Mode (Docker Compose PostgreSQL + Local API/Vite)
+PostgreSQL 16 is **required** to run StoreVize (either via `docker-compose.dev.yml` locally or by supplying a cloud-hosted PostgreSQL `DATABASE_URL` / `PG*` credentials in `.env`). Migrations in `backend/database/migrations/` are applied automatically on startup.
 
 ```bash
 # 1. Clone the repository
@@ -97,14 +97,18 @@ cd storevize
 # 2. Install dependencies
 npm install
 
-# 3. Copy environment template
-cp .env.example .env
+# 3. Start local PostgreSQL (+ Redis & Silo) via Docker Compose
+docker compose -f docker-compose.dev.yml up -d
 
-# 4. Generate a 64-character session secret and enable local demo sign-in
+# 4. Copy environment template & point to local or cloud PostgreSQL
+cp .env.example .env
+echo 'DATABASE_URL="postgres://storevize:storevize_dev_password@localhost:5432/storevize_dev"' >> .env
+
+# 5. Generate a 64-character session secret and enable local demo sign-in
 echo "SESSION_SECRET=$(openssl rand -hex 32)" >> .env
 echo "ALLOW_DEMO_LOGIN=true" >> .env
 
-# 5. Start the full-stack dev server (NestJS API + Vite frontend on port 3000)
+# 6. Start the full-stack dev server (NestJS API + Vite frontend on port 3000)
 npm run dev
 ```
 

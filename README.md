@@ -45,7 +45,7 @@ Read the complete customer & cloud deployment manual in **[`docs/CUSTOMER_GUIDE.
 
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
-| **Database & Persistence** | PostgreSQL 16 (`pg.Pool` + RLS) via Global `BaseRepository` + `IDatabaseAdapter` | Swappable persistence abstraction (`backend/src/core/repositories/base.repository.ts`), multi-tenant RLS migrations (`backend/database/migrations/`), transactional idempotency, and local disk fallback when no Postgres daemon is attached. |
+| **Database & Persistence** | PostgreSQL 16 (`pg.Pool` + FORCE RLS) via Global `BaseRepository` + `IDatabaseAdapter` | Required PostgreSQL persistence (`backend/src/core/repositories/base.repository.ts`) with automatic startup migrations (`backend/database/migrations/`), normalized multi-tenant schema, transactional delta sync, and `idempotency_keys` / `dead_letter_jobs`. Supports local Docker Compose Postgres or any cloud-hosted Postgres (`DATABASE_URL` / `PG*` + SSL). |
 | **Backend API (`backend/`)** | NestJS 12 + Express 5 (`backend/src/main.ts`) | 8 enterprise domain modules (`auth`, `catalog`, `commerce`, `operations`, `growth`, `connectors`, `storefront`, `platform`), each cleanly split into Controllers, Services, and Repositories. |
 | **Worker (`backend/`)** | Node.js Worker (`backend/src/worker.ts`) | Distributed background queue processor for email receipts, signed webhooks, inventory syncs, and dead-letter retries. |
 | **Frontend (`frontend/`)** | React 19 + Vite 8 + Tailwind CSS 4 + Zustand | Public landing site, interactive Documentation Portal, Onboarding Wizard, 12-module Merchant Control Panel (light/dark), 100-theme Storefront Engine (port `:3100`), and Platform Admin Console. |

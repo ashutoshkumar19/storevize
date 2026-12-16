@@ -14,6 +14,8 @@ services:
     volumes:
       - ./backend/database/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
       - ./backend/database/migrations/002_nfr_indexes_idempotency_and_rls.sql:/docker-entrypoint-initdb.d/002_nfr_indexes_idempotency_and_rls.sql:ro
+      - ./backend/database/migrations/003_scalable_normalized_schema.sql:/docker-entrypoint-initdb.d/003_scalable_normalized_schema.sql:ro
+      - ./backend/database/migrations/004_partitioning_and_billion_row_scale.sql:/docker-entrypoint-initdb.d/004_partitioning_and_billion_row_scale.sql:ro
 
   redis:
     image: redis:7-alpine

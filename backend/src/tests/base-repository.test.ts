@@ -4,6 +4,7 @@ import type { DatabaseState } from '../../../shared/types';
 import type { IDatabaseAdapter } from '../core/database/database-adapter.interface';
 import { createInitialSeedState } from '../core/database/seed-data';
 import { BaseRepository } from '../core/repositories/base.repository';
+import { DatabaseService } from '../core/database/database.service';
 import { CatalogRepository } from '../modules/catalog/catalog.repository';
 
 /**
@@ -160,4 +161,18 @@ test('BaseRepository supports swappable IDatabaseAdapter with full CRUD, transac
   assert.equal(firstRun.replayed, false);
   assert.equal(secondRun.replayed, true);
   assert.deepEqual(secondRun.value, { orderId: 'ord_test_1' });
+});
+
+test('DatabaseService strictly requires PostgreSQL and refuses local-disk fallback', async () => {
+  const prevUrl = process.env.DATABASE_URL;
+  const prevHost = process.env.PGHOST;
+  delete process.env.DATABASE_URL;
+  delete process.env.PGHOST;
+  try {
+    const db = new DatabaseService();
+    await assert.rejects(db.ensureInitialized(), /PostgreSQL is required/i);
+  } finally {
+    if (prevUrl !== undefined) process.env.DATABASE_URL = prevUrl;
+    if (prevHost !== undefined) process.env.PGHOST = prevHost;
+  }
 });

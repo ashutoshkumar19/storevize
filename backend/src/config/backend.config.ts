@@ -23,8 +23,6 @@ export const SERVER_CONFIG = {
 
 export const DATABASE_CONFIG = {
   DATA_DIR_NAME: '.data',
-  DATA_FILE_NAME: 'storevize.json',
-  STATE_BLOB_KEY: 'primary_state',
   DEFAULT_PG_PORT: 5432,
   DEFAULT_PG_USER: 'storevize',
   DEFAULT_PG_DATABASE: 'storevize',

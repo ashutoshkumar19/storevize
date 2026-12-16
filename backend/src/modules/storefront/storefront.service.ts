@@ -479,6 +479,7 @@ export class StorefrontService {
 
           return createdOrder;
         }),
+      { tenantId: initialStore.tenantId, storeId: initialStore.id },
     );
 
     return { order, replayed };
@@ -677,6 +678,7 @@ export class StorefrontService {
           }
           return target;
         }),
+      { tenantId: store.tenantId, storeId: store.id },
     );
 
     return { order, verified: true };
@@ -761,5 +763,163 @@ export class StorefrontService {
       return next;
     });
     return { quote };
+  }
+
+  async getCart(slug: string, sessionId: string) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const cleanSession = sessionId?.trim().slice(0, 128);
+    if (!cleanSession) return { items: [], currency: store.defaultCurrency };
+
+    const carts = await this.storefrontRepo.queryWithTenantRls<{ id: string; currency: string; coupon_code: string }>(
+      store.tenantId,
+      `SELECT id, currency, coupon_code FROM carts WHERE store_id = $1 AND session_id = $2 AND expires_at > NOW() LIMIT 1`,
+      [store.id, cleanSession],
+    );
+    if (carts.length === 0) return { items: [], currency: store.defaultCurrency };
+
+    const items = await this.storefrontRepo.queryWithTenantRls<{
+      product_id: string;
+      variant_id: string;
+      option_key: string;
+      selected_options: Record<string, string | string[]>;
+      title: string;
+      sku: string;
+      unit_price: string | number;
+      image_url: string;
+      quantity: number;
+    }>(
+      store.tenantId,
+      `SELECT product_id, variant_id, option_key, selected_options, title, sku, unit_price, image_url, quantity
+       FROM cart_items WHERE cart_id = $1 ORDER BY created_at ASC`,
+      [carts[0].id],
+    );
+
+    return {
+      currency: carts[0].currency,
+      couponCode: carts[0].coupon_code || undefined,
+      items: items.map((it) => ({
+        productId: it.product_id,
+        variantId: it.variant_id || undefined,
+        optionKey: it.option_key || undefined,
+        selectedOptions: it.selected_options && Object.keys(it.selected_options).length > 0 ? it.selected_options : undefined,
+        title: it.title,
+        sku: it.sku,
+        price: Number(it.unit_price),
+        image: it.image_url || undefined,
+        quantity: Number(it.quantity),
+      })),
+    };
+  }
+
+  async saveCart(
+    slug: string,
+    body: {
+      sessionId: string;
+      currency?: string;
+      couponCode?: string;
+      items: Array<{
+        productId: string;
+        variantId?: string;
+        optionKey?: string;
+        selectedOptions?: Record<string, string | string[]>;
+        title: string;
+        sku?: string;
+        price: number;
+        image?: string;
+        quantity: number;
+      }>;
+    },
+  ) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const cleanSession = body.sessionId?.trim().slice(0, 128);
+    if (!cleanSession) throw new BadRequestException('sessionId is required.');
+
+    const cartId = `cart_${store.id}_${cleanSession}`;
+    await this.storefrontRepo.queryWithTenantRls(
+      store.tenantId,
+      `INSERT INTO carts (id, store_id, tenant_id, session_id, currency, coupon_code, expires_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '30 days', NOW())
+       ON CONFLICT (store_id, session_id) DO UPDATE
+         SET currency = EXCLUDED.currency, coupon_code = EXCLUDED.coupon_code,
+             expires_at = NOW() + INTERVAL '30 days', updated_at = NOW()`,
+      [cartId, store.id, store.tenantId, cleanSession, body.currency || store.defaultCurrency, body.couponCode || ''],
+    );
+
+    await this.storefrontRepo.queryWithTenantRls(store.tenantId, `DELETE FROM cart_items WHERE cart_id = $1`, [cartId]);
+
+    const rawItems = Array.isArray(body.items) ? body.items.slice(0, 100) : [];
+    const items = rawItems.filter((it) => Boolean(this.storefrontRepo.findActiveProduct(it.productId, store.id, store.tenantId)));
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
+      const qty = Math.max(1, Math.min(999, Math.floor(Number(it.quantity) || 1)));
+      await this.storefrontRepo.queryWithTenantRls(
+        store.tenantId,
+        `INSERT INTO cart_items (id, cart_id, store_id, tenant_id, product_id, variant_id, option_key, selected_options, title, sku, unit_price, image_url, quantity)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)
+         ON CONFLICT (id) DO UPDATE SET quantity = EXCLUDED.quantity, unit_price = EXCLUDED.unit_price, updated_at = NOW()`,
+        [
+          `${cartId}_${idx}`,
+          cartId,
+          store.id,
+          store.tenantId,
+          it.productId,
+          it.variantId ?? '',
+          it.optionKey ?? '',
+          JSON.stringify(it.selectedOptions ?? {}),
+          String(it.title ?? '').slice(0, 200),
+          String(it.sku ?? '').slice(0, 100),
+          Number(it.price ?? 0),
+          String(it.image ?? '').slice(0, 1000),
+          qty,
+        ],
+      );
+    }
+
+    return { ok: true, count: items.length };
+  }
+
+  async getWishlist(slug: string, sessionId: string) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const cleanSession = sessionId?.trim().slice(0, 128);
+    if (!cleanSession) return { productIds: [] };
+
+    const rows = await this.storefrontRepo.queryWithTenantRls<{ payload: { productIds?: string[] } }>(
+      store.tenantId,
+      `SELECT payload FROM wishlists WHERE store_id = $1 AND session_id = $2 LIMIT 1`,
+      [store.id, cleanSession],
+    );
+    return { productIds: rows[0]?.payload?.productIds ?? [] };
+  }
+
+  async saveWishlist(slug: string, body: { sessionId: string; productIds: string[] }) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const cleanSession = body.sessionId?.trim().slice(0, 128);
+    if (!cleanSession) throw new BadRequestException('sessionId is required.');
+
+    const productIds = Array.isArray(body.productIds) ? body.productIds.slice(0, 200) : [];
+    const wlId = `wl_${store.id}_${cleanSession}`;
+    const payload = {
+      id: wlId,
+      storeId: store.id,
+      customerEmail: '',
+      name: 'Saved Items',
+      shareToken: cleanSession,
+      productIds,
+      createdAt: new Date().toISOString(),
+    };
+
+    await this.storefrontRepo.queryWithTenantRls(
+      store.tenantId,
+      `INSERT INTO wishlists (id, store_id, tenant_id, session_id, payload)
+       VALUES ($1, $2, $3, $4, $5::jsonb)
+       ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload`,
+      [wlId, store.id, store.tenantId, cleanSession, JSON.stringify(payload)],
+    );
+
+    return { ok: true, productIds };
   }
 }

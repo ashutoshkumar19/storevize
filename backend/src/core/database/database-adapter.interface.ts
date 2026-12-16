@@ -2,7 +2,7 @@ import type { DatabaseState } from '../../../../shared/types';
 
 export const DATABASE_ADAPTER_TOKEN = 'STOREVIZE_DATABASE_ADAPTER';
 
-export type DatabaseDriverName = 'postgres' | 'local-disk' | 'custom';
+export type DatabaseDriverName = 'postgres' | 'custom';
 
 export interface DatabaseHealthStatus {
   ok: boolean;
@@ -32,6 +32,7 @@ export interface IDatabaseAdapter {
     scope: string,
     key: string | undefined,
     fn: () => Promise<T>,
+    context?: { tenantId?: string; storeId?: string },
   ): Promise<IdempotentExecutionResult<T>>;
   checkHealth(): Promise<DatabaseHealthStatus>;
   getDriverName(): DatabaseDriverName;

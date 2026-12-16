@@ -104,6 +104,38 @@ function buildOptionKey(selectedOptions?: Record<string, string | string[]>): st
 
 const VIEW_SESSION_KEY = 'storevize_view_v1';
 const ACTIVE_STORE_SESSION_KEY = 'storevize_active_store_v1';
+const SHOPPER_SESSION_KEY = 'storevize_shopper_session_v1';
+
+function getShopperSessionId(): string {
+  try {
+    let id = window.localStorage.getItem(SHOPPER_SESSION_KEY);
+    if (!id) {
+      id = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(SHOPPER_SESSION_KEY, id);
+    }
+    return id;
+  } catch {
+    return 'sess_anonymous';
+  }
+}
+
+function syncCartToServer(storeSlug: string, items: CartItem[]): void {
+  if (!storeSlug) return;
+  void fetch(`/api/v1/storefront/${encodeURIComponent(storeSlug)}/cart`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId: getShopperSessionId(), items }),
+  }).catch(() => undefined);
+}
+
+function syncWishlistToServer(storeSlug: string | undefined, productIds: string[]): void {
+  if (!storeSlug) return;
+  void fetch(`/api/v1/storefront/${encodeURIComponent(storeSlug)}/wishlist`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId: getShopperSessionId(), productIds }),
+  }).catch(() => undefined);
+}
 
 function readSessionJson<T>(key: string, fallback: T): T {
   try {
@@ -264,6 +296,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       } catch {
         // ignore quota errors
       }
+      syncCartToServer(storeSlug, nextList);
       return { cartByStore: nextMap };
     }),
 
@@ -282,6 +315,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       } catch {
         // ignore
       }
+      syncCartToServer(storeSlug, nextList);
       return { cartByStore: nextMap };
     }),
 
@@ -290,15 +324,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       const current = state.cartByStore[storeSlug] ?? [];
       const matches = (x: CartItem) =>
         x.productId === productId && x.variantId === variantId && (x.optionKey || '') === (optionKey || '');
+      const nextList = current.filter((x) => !matches(x));
       const nextMap = {
         ...state.cartByStore,
-        [storeSlug]: current.filter((x) => !matches(x)),
+        [storeSlug]: nextList,
       };
       try {
         window.localStorage.setItem(STORAGE_KEYS.CART, JSON.stringify(nextMap));
       } catch {
         // ignore
       }
+      syncCartToServer(storeSlug, nextList);
       return { cartByStore: nextMap };
     }),
 
@@ -310,6 +346,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       } catch {
         // ignore
       }
+      syncCartToServer(storeSlug, []);
       return { cartByStore: nextMap };
     }),
 
@@ -322,6 +359,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       } catch {
         // ignore
       }
+      const slug = state.view.name === 'storefront' ? state.view.slug : state.stores.find((s) => s.id === state.activeStoreId)?.slug;
+      syncWishlistToServer(slug, next);
       return { wishlistIds: next };
     }),
 

@@ -179,8 +179,9 @@ export class BaseRepository {
     scope: string,
     idempotencyKey: string | undefined,
     work: () => Promise<T>,
+    context?: { tenantId?: string; storeId?: string },
   ): Promise<IdempotentExecutionResult<T>> {
-    return this.adapter.executeIdempotent(scope, idempotencyKey, work);
+    return this.adapter.executeIdempotent(scope, idempotencyKey, work, context);
   }
 
   async checkHealth(): Promise<DatabaseHealthStatus> {
@@ -213,5 +214,48 @@ export class BaseRepository {
     params: unknown[] = [],
   ): Promise<T[]> {
     return this.adapter.queryWithTenantRls<T>(tenantId, sql, params);
+  }
+
+  /**
+   * Executes keyset/cursor pagination directly against PostgreSQL under RLS,
+   * avoiding OFFSET scans and full-collection memory loads at billion-row scale.
+   */
+  async queryCursorPaginated<T extends { id: string; created_at: Date | string }>(params: {
+    tenantId: string;
+    table: 'orders' | 'products' | 'customers' | 'stock_movements' | 'audit_logs';
+    storeId?: string;
+    limit?: number;
+    cursorCreatedAt?: string;
+    cursorId?: string;
+  }): Promise<{ items: T[]; nextCursor: { createdAt: string; id: string } | null }> {
+    const limit = Math.max(1, Math.min(200, Math.floor(params.limit ?? 50)));
+    const conditions: string[] = ['tenant_id = $1'];
+    const values: unknown[] = [params.tenantId];
+
+    if (params.storeId) {
+      values.push(params.storeId);
+      conditions.push(`store_id = $${values.length}`);
+    }
+    if (params.cursorCreatedAt && params.cursorId) {
+      values.push(params.cursorCreatedAt, params.cursorId);
+      conditions.push(`(created_at, id) < ($${values.length - 1}::timestamptz, $${values.length})`);
+    }
+
+    values.push(limit + 1);
+    const sql = `SELECT * FROM ${params.table} WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`;
+    const rows = await this.queryWithTenantRls<T>(params.tenantId, sql, values);
+
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    const last = items[items.length - 1];
+    const nextCursor =
+      hasMore && last
+        ? {
+            createdAt: last.created_at instanceof Date ? last.created_at.toISOString() : String(last.created_at),
+            id: last.id,
+          }
+        : null;
+
+    return { items, nextCursor };
   }
 }

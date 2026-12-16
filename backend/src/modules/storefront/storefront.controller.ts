@@ -136,4 +136,43 @@ export class StorefrontController {
   submitB2bQuote(@Param('slug') slug: string, @Body() body: SubmitB2bQuoteDto) {
     return this.storefrontService.submitB2bQuote(slug, body);
   }
+
+  @Get(':slug/cart')
+  getCart(@Param('slug') slug: string, @Query('sessionId') sessionId = '') {
+    return this.storefrontService.getCart(slug, sessionId);
+  }
+
+  @Post(':slug/cart')
+  saveCart(
+    @Param('slug') slug: string,
+    @Body()
+    body: {
+      sessionId: string;
+      currency?: string;
+      couponCode?: string;
+      items: Array<{
+        productId: string;
+        variantId?: string;
+        optionKey?: string;
+        selectedOptions?: Record<string, string | string[]>;
+        title: string;
+        sku?: string;
+        price: number;
+        image?: string;
+        quantity: number;
+      }>;
+    },
+  ) {
+    return this.storefrontService.saveCart(slug, body);
+  }
+
+  @Get(':slug/wishlist')
+  getWishlist(@Param('slug') slug: string, @Query('sessionId') sessionId = '') {
+    return this.storefrontService.getWishlist(slug, sessionId);
+  }
+
+  @Post(':slug/wishlist')
+  saveWishlist(@Param('slug') slug: string, @Body() body: { sessionId: string; productIds: string[] }) {
+    return this.storefrontService.saveWishlist(slug, body);
+  }
 }

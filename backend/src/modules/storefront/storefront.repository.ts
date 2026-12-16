@@ -133,7 +133,16 @@ export class StorefrontRepository {
     return this.baseRepo.runInTransaction(work);
   }
 
-  runIdempotent<T>(scope: string, key: string | undefined, work: () => Promise<T>) {
-    return this.baseRepo.runIdempotent(scope, key, work);
+  runIdempotent<T>(
+    scope: string,
+    key: string | undefined,
+    work: () => Promise<T>,
+    context?: { tenantId?: string; storeId?: string },
+  ) {
+    return this.baseRepo.runIdempotent(scope, key, work, context);
+  }
+
+  queryWithTenantRls<T extends Record<string, unknown>>(tenantId: string, sql: string, params: unknown[] = []) {
+    return this.baseRepo.queryWithTenantRls<T>(tenantId, sql, params);
   }
 }

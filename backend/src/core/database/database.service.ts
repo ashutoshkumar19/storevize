@@ -1,32 +1,30 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
 import type { DatabaseState } from '../../../../shared/types';
 import { DATABASE_CONFIG } from '../../config/backend.config';
 import { RedisService } from '../cache/redis.service';
 import type { DatabaseDriverName, DatabaseHealthStatus, IDatabaseAdapter } from './database-adapter.interface';
-import { syncStateToRelationalTables } from './postgres-relational-sync';
+import {
+  loadStateFromRelationalTables,
+  syncStateDiffToRelationalTables,
+  syncStateToRelationalTables,
+} from './postgres-relational-sync';
 import { createCleanProductionState } from './seed-data';
 
-const DATA_DIR = path.resolve(process.cwd(), DATABASE_CONFIG.DATA_DIR_NAME);
-const DATA_FILE = path.join(DATA_DIR, DATABASE_CONFIG.DATA_FILE_NAME);
-
-interface IdempotencyEntry {
-  result: unknown;
-  expiresAt: number;
-}
+const MIGRATIONS_DIR = path.resolve(process.cwd(), 'backend/database/migrations');
+const MIGRATION_LOCK_ID = 94827100;
 
 @Injectable()
 export class DatabaseService implements IDatabaseAdapter, OnModuleInit, OnModuleDestroy {
   private pool: Pool | null = null;
   private state: DatabaseState = createCleanProductionState();
-  private driver: DatabaseDriverName = 'local-disk';
+  private readonly driver: DatabaseDriverName = 'postgres';
   private initialized = false;
   private mutationQueue: Promise<unknown> = Promise.resolve();
   private stateVersion = 1;
   private readonly mutateListeners = new Set<() => void>();
-  private readonly idempotencyStore = new Map<string, IdempotencyEntry>();
 
   constructor(@Optional() @Inject(RedisService) private readonly redis?: RedisService) {}
 
@@ -55,114 +53,135 @@ export class DatabaseService implements IDatabaseAdapter, OnModuleInit, OnModule
     return this.stateVersion;
   }
 
+  getPool(): Pool {
+    if (!this.pool) {
+      throw new Error('[StoreVize DB] PostgreSQL pool is not initialized.');
+    }
+    return this.pool;
+  }
+
   async checkHealth(): Promise<DatabaseHealthStatus> {
     const t0 = performance.now();
     await this.ensureInitialized();
-    if (this.driver === 'postgres' && this.pool) {
-      try {
-        await this.pool.query('SELECT 1');
-        return { ok: true, driver: 'postgres', latencyMs: Number((performance.now() - t0).toFixed(2)) };
-      } catch {
-        return { ok: false, driver: 'postgres', latencyMs: Number((performance.now() - t0).toFixed(2)) };
-      }
+    if (!this.pool) {
+      return { ok: false, driver: 'postgres', latencyMs: Number((performance.now() - t0).toFixed(2)) };
     }
-    const readable = fs.existsSync(DATA_DIR);
-    return { ok: readable, driver: 'local-disk', latencyMs: Number((performance.now() - t0).toFixed(2)) };
+    try {
+      await this.pool.query('SELECT 1');
+      return { ok: true, driver: 'postgres', latencyMs: Number((performance.now() - t0).toFixed(2)) };
+    } catch {
+      return { ok: false, driver: 'postgres', latencyMs: Number((performance.now() - t0).toFixed(2)) };
+    }
+  }
+
+  private buildPoolConfig(): PoolConfig {
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    const pgHost = process.env.PGHOST?.trim();
+
+    if (!databaseUrl && !pgHost) {
+      throw new Error(
+        '[StoreVize DB] PostgreSQL is required to run StoreVize. Set DATABASE_URL or PGHOST/PGUSER/PGPASSWORD/PGDATABASE (local disk persistence is disabled).',
+      );
+    }
+
+    const wantsSsl =
+      process.env.PGSSL === 'true' ||
+      process.env.PGSSLMODE === 'require' ||
+      Boolean(databaseUrl && /sslmode=(require|verify-ca|verify-full)/i.test(databaseUrl));
+
+    const ssl = wantsSsl
+      ? { rejectUnauthorized: process.env.PGSSL_REJECT_UNAUTHORIZED !== 'false' }
+      : undefined;
+
+    const base: PoolConfig = {
+      max: Number(process.env.PG_POOL_MAX || DATABASE_CONFIG.DEFAULT_PG_POOL_MAX),
+      idleTimeoutMillis: DATABASE_CONFIG.PG_IDLE_TIMEOUT_MS,
+      connectionTimeoutMillis: DATABASE_CONFIG.PG_CONNECT_TIMEOUT_MS,
+      ssl,
+    };
+
+    if (databaseUrl) {
+      return { ...base, connectionString: databaseUrl };
+    }
+
+    return {
+      ...base,
+      host: pgHost,
+      port: Number(process.env.PGPORT || DATABASE_CONFIG.DEFAULT_PG_PORT),
+      user: process.env.PGUSER || DATABASE_CONFIG.DEFAULT_PG_USER,
+      password: process.env.PGPASSWORD || '',
+      database: process.env.PGDATABASE || DATABASE_CONFIG.DEFAULT_PG_DATABASE,
+    };
+  }
+
+  private async runMigrations(pool: Pool): Promise<void> {
+    if (!fs.existsSync(MIGRATIONS_DIR)) return;
+    const files = fs
+      .readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+
+    if (files.length === 0) return;
+
+    const client = await pool.connect();
+    try {
+      await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS schema_migrations (
+          version TEXT PRIMARY KEY,
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`,
+      );
+
+      const appliedRes = await client.query<{ version: string }>('SELECT version FROM schema_migrations');
+      const applied = new Set(appliedRes.rows.map((r) => r.version));
+
+      for (const file of files) {
+        if (applied.has(file)) continue;
+        const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8');
+        await client.query('BEGIN');
+        try {
+          await client.query(sql);
+          await client.query('INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING', [file]);
+          await client.query('COMMIT');
+        } catch (err) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw err;
+        }
+      }
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]).catch(() => undefined);
+      client.release();
+    }
   }
 
   async ensureInitialized(): Promise<void> {
     if (this.initialized) return;
 
-    const hasPgEnv = Boolean(process.env.DATABASE_URL || process.env.PGHOST);
-    if (hasPgEnv) {
-      try {
-        this.pool = process.env.DATABASE_URL
-          ? new Pool({
-              connectionString: process.env.DATABASE_URL,
-              max: Number(process.env.PG_POOL_MAX || DATABASE_CONFIG.DEFAULT_PG_POOL_MAX),
-              idleTimeoutMillis: DATABASE_CONFIG.PG_IDLE_TIMEOUT_MS,
-              connectionTimeoutMillis: DATABASE_CONFIG.PG_CONNECT_TIMEOUT_MS,
-            })
-          : new Pool({
-              host: process.env.PGHOST,
-              port: Number(process.env.PGPORT || DATABASE_CONFIG.DEFAULT_PG_PORT),
-              user: process.env.PGUSER || DATABASE_CONFIG.DEFAULT_PG_USER,
-              password: process.env.PGPASSWORD || '',
-              database: process.env.PGDATABASE || DATABASE_CONFIG.DEFAULT_PG_DATABASE,
-              max: Number(process.env.PG_POOL_MAX || DATABASE_CONFIG.DEFAULT_PG_POOL_MAX),
-              idleTimeoutMillis: DATABASE_CONFIG.PG_IDLE_TIMEOUT_MS,
-              connectionTimeoutMillis: DATABASE_CONFIG.PG_CONNECT_TIMEOUT_MS,
-            });
+    const config = this.buildPoolConfig();
+    const pool = new Pool(config);
 
-        await this.pool.query(
-          `CREATE TABLE IF NOT EXISTS platform_state_blobs (
-            key TEXT PRIMARY KEY,
-            payload JSONB NOT NULL,
-            version BIGINT NOT NULL DEFAULT 1,
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-          )`,
-        );
-        await this.pool.query(
-          `ALTER TABLE platform_state_blobs ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1`,
-        );
-
-        const existing = await this.pool.query<{ payload: DatabaseState; version: string | number }>(
-          'SELECT payload, version FROM platform_state_blobs WHERE key = $1',
-          [DATABASE_CONFIG.STATE_BLOB_KEY],
-        );
-
-        this.driver = 'postgres';
-
-        if (existing.rows.length > 0 && existing.rows[0].payload) {
-          this.state = existing.rows[0].payload;
-          this.stateVersion = Number(existing.rows[0].version || 1);
-          const tenantCheck = await this.pool
-            .query<{ count: string }>('SELECT COUNT(*)::text AS count FROM tenants')
-            .catch(() => ({ rows: [{ count: '1' }] }));
-          if (Number(tenantCheck.rows[0]?.count ?? 0) === 0 && this.state.tenants.length > 0) {
-            await this.persistState(this.state);
-          }
-        } else {
-          this.state = createCleanProductionState();
-          await this.persistState(this.state);
-          this.stateVersion = 1;
-        }
-
-        this.initialized = true;
-        return;
-      } catch (err) {
-        console.warn('[StoreVize DB] PostgreSQL unavailable, falling back to local disk persistence:', (err as Error).message);
-        if (this.pool) {
-          await this.pool.end().catch(() => undefined);
-          this.pool = null;
-        }
-      }
-    }
-
-    // Local persistent disk driver (atomic JSON file storage)
     try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-      if (fs.existsSync(DATA_FILE)) {
-        const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-        const parsed = JSON.parse(raw) as DatabaseState;
-        if (parsed && Array.isArray(parsed.stores) && Array.isArray(parsed.products)) {
-          this.state = parsed;
-        } else {
-          this.state = createCleanProductionState();
-          this.persistToDiskSync(this.state);
-        }
+      await pool.query('SELECT 1');
+      await this.runMigrations(pool);
+      this.pool = pool;
+
+      const loaded = await loadStateFromRelationalTables(pool);
+      if (loaded) {
+        this.state = loaded;
       } else {
         this.state = createCleanProductionState();
-        this.persistToDiskSync(this.state);
+        await this.persistInitialSeed(this.state);
       }
-    } catch {
-      this.state = createCleanProductionState();
-    }
 
-    this.driver = 'local-disk';
-    this.initialized = true;
+      this.initialized = true;
+    } catch (err) {
+      await pool.end().catch(() => undefined);
+      this.pool = null;
+      throw new Error(
+        `[StoreVize DB] Failed to initialize required PostgreSQL database: ${(err as Error).message}`,
+      );
+    }
   }
 
   getState(): DatabaseState {
@@ -170,91 +189,43 @@ export class DatabaseService implements IDatabaseAdapter, OnModuleInit, OnModule
   }
 
   /**
-   * Reloads state from PostgreSQL (or disk) if a newer version was committed by
-   * another process (e.g., background worker vs API server).
+   * Reloads state from normalized PostgreSQL tables (used by background workers or multi-instance sync).
    */
   async refreshState(): Promise<void> {
     await this.ensureInitialized();
-    if (this.driver === 'postgres' && this.pool) {
-      const res = await this.pool.query<{ payload: DatabaseState; version: string | number }>(
-        'SELECT payload, version FROM platform_state_blobs WHERE key = $1',
-        [DATABASE_CONFIG.STATE_BLOB_KEY],
-      );
-      const row = res.rows[0];
-      if (row && row.payload) {
-        const remoteVersion = Number(row.version || 1);
-        if (remoteVersion !== this.stateVersion) {
-          this.state = row.payload;
-          this.stateVersion = remoteVersion;
-        }
-      }
-    } else if (this.driver === 'local-disk' && fs.existsSync(DATA_FILE)) {
-      try {
-        const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-        const parsed = JSON.parse(raw) as DatabaseState;
-        if (parsed && Array.isArray(parsed.stores) && Array.isArray(parsed.products)) {
-          this.state = parsed;
-        }
-      } catch {
-        // ignore transient read error
-      }
+    const loaded = await loadStateFromRelationalTables(this.getPool());
+    if (loaded) {
+      this.state = loaded;
+      this.stateVersion += 1;
     }
   }
 
   /**
-   * Serializes state mutations through a strict async mutex with transactional clone/rollback.
-   * When backed by PostgreSQL, acquires a FOR UPDATE row lock and refreshes stale state before
-   * applying fn(draft), preventing lost updates across API and worker containers.
+   * Serializes state mutations through a strict async mutex with transactional diff-sync
+   * directly into normalized PostgreSQL tables.
    */
   async mutate<T>(fn: (draft: DatabaseState) => T): Promise<T> {
     await this.ensureInitialized();
 
     let result!: T;
     const run = async (): Promise<void> => {
-      if (this.driver === 'postgres' && this.pool) {
-        const client = await this.pool.connect();
-        try {
-          await client.query('BEGIN');
-          const lockedRow = await client.query<{ payload: DatabaseState; version: string | number }>(
-            'SELECT payload, version FROM platform_state_blobs WHERE key = $1 FOR UPDATE',
-            [DATABASE_CONFIG.STATE_BLOB_KEY],
-          );
-          const baseState =
-            lockedRow.rows[0]?.payload && Number(lockedRow.rows[0].version || 1) !== this.stateVersion
-              ? lockedRow.rows[0].payload
-              : this.state;
-
-          const draft = structuredClone(baseState);
-          result = fn(draft);
-          this.capOperationalLogs(draft);
-
-          const upserted = await client.query<{ version: string | number }>(
-            `INSERT INTO platform_state_blobs (key, payload, version, updated_at)
-             VALUES ($1, $2::jsonb, 1, NOW())
-             ON CONFLICT (key) DO UPDATE
-               SET payload = EXCLUDED.payload,
-                   version = platform_state_blobs.version + 1,
-                   updated_at = NOW()
-             RETURNING version`,
-            [DATABASE_CONFIG.STATE_BLOB_KEY, JSON.stringify(draft)],
-          );
-          await syncStateToRelationalTables(client, draft);
-          await client.query('COMMIT');
-          this.state = draft;
-          this.stateVersion = Number(upserted.rows[0]?.version || this.stateVersion + 1);
-        } catch (err) {
-          await client.query('ROLLBACK').catch(() => undefined);
-          throw err;
-        } finally {
-          client.release();
-        }
-      } else {
+      const pool = this.getPool();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_LOCK_ID + 1]);
         const draft = structuredClone(this.state);
         result = fn(draft);
-        this.capOperationalLogs(draft);
-        this.persistToDiskSync(draft);
+        await syncStateDiffToRelationalTables(client, this.state, draft);
+        this.capInMemoryOperationalLogs(draft);
+        await client.query('COMMIT');
         this.state = draft;
         this.stateVersion += 1;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw err;
+      } finally {
+        client.release();
       }
 
       for (const listener of this.mutateListeners) {
@@ -273,16 +244,20 @@ export class DatabaseService implements IDatabaseAdapter, OnModuleInit, OnModule
   }
 
   /**
-   * Executes a critical write operation at most once per (scope, idempotencyKey).
-   * Prevents duplicate orders, double inventory deductions, and double refunds on retries.
+   * Guarantees at-most-once execution using Redis L1 + PostgreSQL `idempotency_keys` L2.
    */
-  async executeIdempotent<T>(scope: string, key: string | undefined, fn: () => Promise<T>): Promise<{ value: T; replayed: boolean }> {
+  async executeIdempotent<T>(
+    scope: string,
+    key: string | undefined,
+    fn: () => Promise<T>,
+    context?: { tenantId?: string; storeId?: string },
+  ): Promise<{ value: T; replayed: boolean }> {
     const cleanKey = key?.trim().slice(0, DATABASE_CONFIG.MAX_IDEMPOTENCY_KEY_LENGTH);
     if (!cleanKey) {
       return { value: await fn(), replayed: false };
     }
 
-    const now = Date.now();
+    await this.ensureInitialized();
     const composite = `${scope}:${cleanKey}`;
     if (this.redis?.isConfigured()) {
       const raw = await this.redis.get(`idemp:${composite}`);
@@ -290,57 +265,70 @@ export class DatabaseService implements IDatabaseAdapter, OnModuleInit, OnModule
         try {
           return { value: JSON.parse(raw) as T, replayed: true };
         } catch {
-          // fall through
+          // fall through to Postgres
         }
       }
     }
-    const existing = this.idempotencyStore.get(composite);
-    if (existing && existing.expiresAt > now) {
-      return { value: existing.result as T, replayed: true };
+
+    const pool = this.getPool();
+    const defaultStore = this.state.stores[0];
+    const tenantId = context?.tenantId || defaultStore?.tenantId;
+    const storeId = context?.storeId || defaultStore?.id;
+
+    if (tenantId && storeId) {
+      const existing = await this.queryWithTenantRls<{ response_body: T }>(
+        tenantId,
+        `SELECT response_body FROM idempotency_keys
+         WHERE store_id = $1 AND scope = $2 AND idempotency_key = $3 AND expires_at > NOW()
+         LIMIT 1`,
+        [storeId, scope, cleanKey],
+      );
+      if (existing.length > 0) {
+        return { value: existing[0].response_body, replayed: true };
+      }
     }
 
     const value = await fn();
+
     if (this.redis?.isConfigured()) {
       await this.redis.set(`idemp:${composite}`, JSON.stringify(value), DATABASE_CONFIG.IDEMPOTENCY_TTL_MS);
     }
-    if (this.idempotencyStore.size >= DATABASE_CONFIG.MAX_IDEMPOTENCY_KEYS) {
-      for (const [k, v] of this.idempotencyStore.entries()) {
-        if (v.expiresAt <= now) this.idempotencyStore.delete(k);
-      }
-      if (this.idempotencyStore.size >= DATABASE_CONFIG.MAX_IDEMPOTENCY_KEYS) {
-        const oldest = this.idempotencyStore.keys().next().value;
-        if (oldest) this.idempotencyStore.delete(oldest);
-      }
+
+    if (tenantId && storeId) {
+      await this.queryWithTenantRls(
+        tenantId,
+        `INSERT INTO idempotency_keys (tenant_id, store_id, scope, idempotency_key, response_status, response_body)
+         VALUES ($1, $2, $3, $4, 200, $5::jsonb)
+         ON CONFLICT (store_id, scope, idempotency_key) DO UPDATE
+           SET response_body = EXCLUDED.response_body, expires_at = NOW() + INTERVAL '24 hours'`,
+        [tenantId, storeId, scope, cleanKey, JSON.stringify(value)],
+      ).catch(() => undefined);
     }
-    this.idempotencyStore.set(composite, { result: value, expiresAt: now + DATABASE_CONFIG.IDEMPOTENCY_TTL_MS });
+
+    // Periodically prune expired keys
+    void pool.query('DELETE FROM idempotency_keys WHERE expires_at <= NOW()').catch(() => undefined);
+
     return { value, replayed: false };
   }
 
-  /**
-   * Acquires a PostgreSQL transaction-independent advisory lock for multi-instance workers.
-   * Returns true in local-disk single-instance mode.
-   */
   async tryAcquireWorkerLock(lockId: number): Promise<boolean> {
-    if (this.driver !== 'postgres' || !this.pool) return true;
+    if (!this.pool) return false;
     const res = await this.pool.query<{ locked: boolean }>('SELECT pg_try_advisory_lock($1) AS locked', [lockId]);
     return Boolean(res.rows[0]?.locked);
   }
 
   async releaseWorkerLock(lockId: number): Promise<void> {
-    if (this.driver !== 'postgres' || !this.pool) return;
+    if (!this.pool) return;
     await this.pool.query('SELECT pg_advisory_unlock($1)', [lockId]).catch(() => undefined);
   }
 
-  /**
-   * Executes a tenant-scoped PostgreSQL query with Row-Level Security context when Postgres is active.
-   */
   async queryWithTenantRls<T extends Record<string, unknown>>(
     tenantId: string,
     sql: string,
     params: unknown[] = [],
   ): Promise<T[]> {
-    if (!this.pool) return [];
-    const client = await this.pool.connect();
+    const pool = this.getPool();
+    const client = await pool.connect();
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
@@ -348,14 +336,31 @@ export class DatabaseService implements IDatabaseAdapter, OnModuleInit, OnModule
       await client.query('COMMIT');
       return res.rows;
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => undefined);
       throw error;
     } finally {
       client.release();
     }
   }
 
-  private capOperationalLogs(draft: DatabaseState): void {
+  async recordDeadLetterJob(params: {
+    id: string;
+    tenantId: string;
+    queue: string;
+    payload: unknown;
+    attempts: number;
+    lastError: string;
+  }): Promise<void> {
+    await this.queryWithTenantRls(
+      params.tenantId,
+      `INSERT INTO dead_letter_jobs (id, tenant_id, queue, payload, attempts, last_error, failed_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, NOW())
+       ON CONFLICT (id) DO UPDATE SET attempts = EXCLUDED.attempts, last_error = EXCLUDED.last_error, failed_at = NOW()`,
+      [params.id, params.tenantId, params.queue, JSON.stringify(params.payload ?? {}), params.attempts, params.lastError],
+    );
+  }
+
+  private capInMemoryOperationalLogs(draft: DatabaseState): void {
     const caps = DATABASE_CONFIG.LOG_CAPS;
     if (draft.auditLogs.length > caps.auditLogs) draft.auditLogs.length = caps.auditLogs;
     if (draft.automationLogs.length > caps.automationLogs) draft.automationLogs.length = caps.automationLogs;
@@ -366,39 +371,17 @@ export class DatabaseService implements IDatabaseAdapter, OnModuleInit, OnModule
     }
   }
 
-  private persistToDiskSync(snapshot: DatabaseState): void {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const tmpFile = `${DATA_FILE}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(snapshot, null, 2), 'utf-8');
-    fs.renameSync(tmpFile, DATA_FILE);
-  }
-
-  private async persistState(snapshot: DatabaseState): Promise<void> {
-    if (this.driver === 'postgres' && this.pool) {
-      const client = await this.pool.connect();
-      try {
-        await client.query('BEGIN');
-        await client.query(
-          `INSERT INTO platform_state_blobs (key, payload, version, updated_at)
-           VALUES ($1, $2::jsonb, 1, NOW())
-           ON CONFLICT (key) DO UPDATE
-             SET payload = EXCLUDED.payload,
-                 version = platform_state_blobs.version + 1,
-                 updated_at = NOW()`,
-          [DATABASE_CONFIG.STATE_BLOB_KEY, JSON.stringify(snapshot)],
-        );
-        await syncStateToRelationalTables(client, snapshot);
-        await client.query('COMMIT');
-      } catch (err) {
-        await client.query('ROLLBACK').catch(() => undefined);
-        throw err;
-      } finally {
-        client.release();
-      }
-    } else {
-      this.persistToDiskSync(snapshot);
+  private async persistInitialSeed(snapshot: DatabaseState): Promise<void> {
+    const client = await this.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await syncStateToRelationalTables(client, snapshot);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
     }
   }
 }
