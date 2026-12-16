@@ -1,5 +1,5 @@
 import { ArrowLeft, KeyRound, Lock } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StoreVizeLogo } from '../components/ui/Primitives';
 import { apiRequest } from '../lib/api';
 import type { Store } from '../../../shared/types';
@@ -12,7 +12,13 @@ export function AuthPage({
   initialMode?: 'login' | 'register' | 'reset-confirm';
   resetToken?: string;
 }) {
-  const { setView, setSession, pushToast } = useAppStore();
+  const { user, setView, setSession, pushToast } = useAppStore();
+
+  useEffect(() => {
+    if (user && initialMode !== 'reset-confirm') {
+      setView({ name: 'admin', section: 'overview' });
+    }
+  }, [user, initialMode, setView]);
   const [mode, setMode] = useState<'login' | 'register' | 'reset' | 'reset-confirm'>(initialMode);
   const [name, setName] = useState('');
   const [businessName, setBusinessName] = useState('');

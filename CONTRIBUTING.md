@@ -172,6 +172,6 @@ Please do **not** open a public issue for security vulnerabilities (auth bypass,
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the **GNU General Public License v3.0 (GPL-3.0)** — the same license as the project. See [`LICENSE`](LICENSE) for the full terms.
+By contributing, you agree that your contributions will be licensed under the **MIT License** — the same license as the project. See [`LICENSE`](LICENSE) for the full terms.
 
 Thank you for helping build open commerce infrastructure. Every contribution, large or small, is appreciated.

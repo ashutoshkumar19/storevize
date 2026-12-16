@@ -8,7 +8,7 @@
 
 ### Free, open-source, self-hostable e-commerce — multi-store SaaS, 100+ themes, POS, B2B wholesale, inventory, payments and integrations, powered by a modern headless API.
 
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![NestJS](https://img.shields.io/badge/NestJS-12-E0234E?logo=nestjs&logoColor=white)](#architecture)
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](#architecture)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](#architecture)
@@ -35,9 +35,9 @@ Read the complete customer & cloud deployment manual in **[`docs/CUSTOMER_GUIDE.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.png" />
-    <img src="docs/architecture-light.png" alt="StoreVize system architecture diagram" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.svg" />
+    <img src="docs/architecture-light.svg" alt="StoreVize system architecture diagram" width="100%" />
   </picture>
 </p>
 
@@ -62,6 +62,24 @@ Read the complete customer & cloud deployment manual in **[`docs/CUSTOMER_GUIDE.
 
 ---
 
+## API Documentation
+
+StoreVize exposes a full headless REST API under `/api/v1`. Build your own storefront and merchant dashboard by consuming these endpoints:
+
+| Documentation | URL | Description |
+|---|---|---|
+| **Developer Documentation** | `http://localhost:3000/api/developers/reference` | Interactive three-column Developer Hub covering all **127 endpoints** across 9 domain modules, with one-line descriptions for header/path/query/body fields, cURL/JavaScript/Python/Java/Kotlin/PHP/Go/Rust/Scala/C# snippets, Postman-style JSON highlighting, response examples, `⌘K` search, and an in-browser **Try It!** console. |
+| **Interactive Swagger UI** | `http://localhost:3000/api/docs` | OpenAPI 3.1 interactive Swagger UI for testing authenticated and public endpoints directly in the browser. |
+| **OpenAPI 3.1 JSON** | `http://localhost:3000/api/v1/platform/openapi` | Machine-readable OpenAPI spec for generating typed client SDKs. |
+| **Root Health** | `http://localhost:3000/` | Landing page (when `SERVE_FRONTEND=true`) or `{"message": "API is running"}` with HTTP 200. |
+
+App URL routes on the default port (`:3000`): `/` (Landing), `/login`, `/register`, `/create-store`, `/admin` (and `/admin/:section`), `/docs` (and `/docs/:chapterId`), `/platform`. Dedicated storefront port (`STOREFRONT_PORT`, default `:3100` / `:3001`): `/s/:slug`.
+
+Production base URL: `https://developers.storevize.com` (developer docs) and `https://api.storevize.com` (API). All merchant endpoints are Bearer-token + `storeId` scoped; public storefront endpoints are `slug` scoped and need no token.
+
+See [`docs/CUSTOMER_GUIDE.md`](docs/CUSTOMER_GUIDE.md) for the complete customer & cloud deployment manual.
+
+---
 ## Quick Start
 
 ### All-in-One Production Stack (Docker Compose)
@@ -106,4 +124,4 @@ Step-by-step instructions with CLI commands for **AWS (ECS Fargate / EC2 + RDS +
 
 ## License
 
-Licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [`LICENSE`](LICENSE) for full terms.
+Licensed under the **MIT License**. See [`LICENSE`](LICENSE) for full terms.

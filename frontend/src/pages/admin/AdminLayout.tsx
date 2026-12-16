@@ -228,7 +228,7 @@ export function AdminLayout({ section }: { section: AdminSection }) {
             <span>My Store ({stores.length})</span>
             <button
               type="button"
-              onClick={() => window.open(getStorefrontLaunchUrl(activeStore.slug, activeStore.customDomain), '_blank', 'noopener,noreferrer')}
+              onClick={() => window.open(getStorefrontLaunchUrl(activeStore.slug, activeStore.customDomain), '_blank', 'noopener')}
               className="text-[#60A5FA] hover:text-white inline-flex items-center gap-1"
             >
               Visit <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -426,7 +426,7 @@ export function AdminLayout({ section }: { section: AdminSection }) {
             </button>
             <button
               type="button"
-              onClick={() => window.open(getStorefrontLaunchUrl(activeStore.slug, activeStore.customDomain), '_blank', 'noopener,noreferrer')}
+              onClick={() => window.open(getStorefrontLaunchUrl(activeStore.slug, activeStore.customDomain), '_blank', 'noopener')}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#1875F0] hover:bg-[#1261C9] text-white transition-colors whitespace-nowrap"
             >
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />

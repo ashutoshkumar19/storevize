@@ -49,7 +49,7 @@
   <text x="48" y="48" class="font h-title">StoreVize — System Architecture</text>
   <text x="48" y="78" class="font h-sub">Open-source, self-hostable, multi-tenant e-commerce platform</text>
   <rect x="1180" y="30" width="452" height="44" rx="22" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.35"/>
-  <text x="1406" y="58" text-anchor="middle" class="font pill">OPEN-SOURCE • SELF-HOSTABLE • MULTI-TENANT • GPL-3.0</text>
+  <text x="1406" y="58" text-anchor="middle" class="font pill">OPEN-SOURCE • SELF-HOSTABLE • MULTI-TENANT</text>
 
   <!-- Tier labels -->
   <text x="48" y="140" class="font tier">CLIENTS</text>

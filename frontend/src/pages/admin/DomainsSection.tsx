@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SectionHeader } from '../../components/ui/Primitives';
-import { apiRequest } from '../../lib/api';
+import { apiRequest, getStorefrontLaunchUrl } from '../../lib/api';
 import { useAppStore } from '../../store/useAppStore';
 import type { RegistrarGuide } from '../../../../shared/domain-dns-engine';
 import type {
@@ -324,7 +324,7 @@ export function DomainsSection({
         actions={
           <button
             type="button"
-            onClick={() => setView({ name: 'storefront', slug: store.slug, previewFromAdmin: true })}
+            onClick={() => window.open(getStorefrontLaunchUrl(store.slug), '_blank', 'noopener')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 hover:bg-[#F4F6F9] dark:hover:bg-slate-800"
           >
             <ExternalLink className="w-3.5 h-3.5" /> Open Storefront
@@ -341,7 +341,7 @@ export function DomainsSection({
                 Primary Storefront Domain
               </p>
               <p className="text-sm font-mono-tabular font-bold text-[#1C2532] dark:text-slate-100 truncate mt-0.5">
-                {payload.primaryDomain || `/?store=${payload.storeSlug}`}
+                {payload.primaryDomain || `/s/${payload.storeSlug}`}
               </p>
             </div>
             <Globe className="w-5 h-5 text-[#1875F0] shrink-0" />

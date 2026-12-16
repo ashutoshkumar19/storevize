@@ -80,12 +80,12 @@ const providerParam = {
 };
 
 export function buildOpenApiSpec() {
-  return {
+  const spec: any = {
     openapi: APP_IDENTITY.OPENAPI_VERSION,
     info: {
       title: `${APP_IDENTITY.NAME} Headless & Merchant REST API`,
       version: APP_IDENTITY.VERSION,
-      license: { name: APP_IDENTITY.LICENSE, url: 'https://www.apache.org/licenses/LICENSE-2.0' },
+      license: { name: APP_IDENTITY.LICENSE, url: 'https://opensource.org/licenses/MIT' },
       description:
         'Complete multi-tenant open-source e-commerce REST API powering 91 storefront themes, 9 switchable storefront UI component libraries (Bootstrap, Ant Design, Material UI, Chakra UI, DaisyUI, shadcn/ui, HeroUI, Mantine, StoreVize Native), INR/GST & PhonePe/Paytm/Razorpay/Stripe/PayPal checkout, POS, B2B wholesale, multi-warehouse ATP inventory, 22 native marketplace & logistics connectors, GDPR privacy workflows, and Prometheus observability.',
     },
@@ -139,8 +139,8 @@ export function buildOpenApiSpec() {
               properties: {
                 id: { type: 'string', example: 'usr_maya' },
                 tenantId: { type: 'string', example: 'tenant_alder' },
-                email: { type: 'string', example: 'maya@alderandloom.com' },
-                name: { type: 'string', example: 'Maya Lindholm' },
+                email: { type: 'string', example: 'johndoe@example.com' },
+                name: { type: 'string', example: 'John Doe' },
                 platformRole: { type: 'string', enum: ['merchant', 'super_admin'] },
                 storeRoles: { type: 'object', additionalProperties: { type: 'string' } },
               },
@@ -245,7 +245,7 @@ export function buildOpenApiSpec() {
           responses: {
             '200': {
               description: 'Process is alive',
-              content: jsonContent({ type: 'object' }, { status: 'alive', service: 'storevize-api', uptimeSeconds: 3640 }),
+              content: jsonContent({ type: 'object' }, { status: 'alive', service: 'storevize-nestjs', uptimeSeconds: 3640, timestamp: '2026-12-17T00:00:00.000Z' }),
             },
           },
         },
@@ -257,7 +257,7 @@ export function buildOpenApiSpec() {
           responses: {
             '200': {
               description: 'Service and database are ready',
-              content: jsonContent({ type: 'object' }, { status: 'ready', databaseDriver: 'postgresql', databaseLatencyMs: 1.2, stateVersion: 42 }),
+              content: jsonContent({ type: 'object' }, { status: 'ready', databaseDriver: 'postgresql', databaseLatencyMs: 1.2, stateVersion: 42, timestamp: '2026-12-17T00:00:00.000Z' }),
             },
             '503': { description: 'Database dependency unavailable' },
           },
@@ -279,7 +279,7 @@ export function buildOpenApiSpec() {
         get: {
           tags: ['Platform & Observability'],
           summary: 'Download OpenAPI 3.1 JSON specification',
-          responses: { '200': { description: 'OpenAPI 3.1 JSON document', content: jsonContent({ type: 'object' }) } },
+          responses: { '200': { description: 'OpenAPI 3.1 JSON document', content: jsonContent({ type: 'object' }, { openapi: '3.1.0', info: { title: 'StoreVize Headless & Merchant REST API', version: '1.0.0' }, paths: {} }) } },
         },
       },
       '/platform/overview': {
@@ -324,15 +324,14 @@ export function buildOpenApiSpec() {
             required: true,
             content: jsonContent({
               type: 'object',
-              required: ['name', 'email', 'password'],
+              required: ['name', 'email', 'password', 'businessName'],
               properties: {
-                name: { type: 'string' },
-                email: { type: 'string', format: 'email' },
-                password: { type: 'string', minLength: 8 },
-                storeName: { type: 'string' },
-                currency: { type: 'string', example: 'INR' },
+                name: { type: 'string', description: 'Merchant owner full name.' },
+                email: { type: 'string', format: 'email', description: 'Unique merchant login email address.' },
+                password: { type: 'string', minLength: 8, description: 'Account password (min 8 chars, must include a letter and number).' },
+                businessName: { type: 'string', description: 'Legal or brand name of the business/tenant.' },
               },
-            }, { name: 'Aarav Sharma', email: 'aarav@studio.in', password: 'StrongPassword123!', storeName: 'Jaipur Looms', currency: 'INR' }),
+            }, { name: 'John Doe', email: 'johndoe@example.com', password: 'Test@12345', businessName: 'Jaipur Looms' }),
           },
           responses: { '201': { description: 'Merchant created & signed in', content: jsonContent({ $ref: '#/components/schemas/AuthResponse' }) }, ...errorResponses },
         },
@@ -347,28 +346,17 @@ export function buildOpenApiSpec() {
               type: 'object',
               required: ['email', 'password'],
               properties: { email: { type: 'string', format: 'email' }, password: { type: 'string' } },
-            }, { email: 'maya@alderandloom.com', password: 'kestrel-demo-pass' }),
+            }, { email: 'johndoe@example.com', password: 'Test@12345' }),
           },
           responses: { '200': { description: 'Authenticated session', content: jsonContent({ $ref: '#/components/schemas/AuthResponse' }) }, ...errorResponses },
-        },
-      },
-      '/auth/demo': {
-        post: {
-          tags: ['Authentication & Stores'],
-          summary: 'Sign in with seeded demo merchant tenant (disabled when ALLOW_DEMO_LOGIN=false)',
-          requestBody: {
-            required: false,
-            content: jsonContent({ type: 'object', properties: { tenant: { type: 'string', enum: ['alder', 'solstice'] } } }, { tenant: 'alder' }),
-          },
-          responses: { '200': { description: 'Demo session', content: jsonContent({ $ref: '#/components/schemas/AuthResponse' }) }, ...errorResponses },
         },
       },
       '/auth/password-reset': {
         post: {
           tags: ['Authentication & Stores'],
           summary: 'Request password reset token dispatch',
-          requestBody: { required: true, content: jsonContent({ type: 'object', required: ['email'], properties: { email: { type: 'string', format: 'email' } } }, { email: 'maya@alderandloom.com' }) },
-          responses: { '200': { description: 'Reset queued', content: jsonContent({ type: 'object' }, { message: 'If an account exists, reset instructions have been queued.' }) } },
+          requestBody: { required: true, content: jsonContent({ type: 'object', required: ['email'], properties: { email: { type: 'string', format: 'email' } } }, { email: 'johndoe@example.com' }) },
+          responses: { '200': { description: 'Reset queued', content: jsonContent({ type: 'object' }, { ok: true, message: 'If an account matches that email, a password reset link has been queued.' }) } },
         },
       },
       '/auth/logout': {
@@ -384,7 +372,16 @@ export function buildOpenApiSpec() {
           tags: ['Authentication & Stores'],
           summary: 'Fetch authenticated user profile, tenant stores & currencies',
           security: bearerSecurity(),
-          responses: { '200': { description: 'Current session context', content: jsonContent({ $ref: '#/components/schemas/AuthResponse' }) }, ...errorResponses },
+          responses: {
+            '200': {
+              description: 'Current session context',
+              content: jsonContent(
+                { type: 'object', properties: { user: { $ref: '#/components/schemas/User' }, stores: { type: 'array', items: { $ref: '#/components/schemas/Store' } }, team: { type: 'array', items: { type: 'object' } }, currencies: { type: 'array', items: { type: 'object' } } } },
+                { user: { id: 'usr_1', tenantId: 'ten_1', email: 'johndoe@example.com', name: 'John Doe', platformRole: 'merchant', storeRoles: { store_alder: 'owner' } }, stores: [{ id: 'store_alder', name: 'Alder & Loom', slug: 'alder-loom', defaultCurrency: 'INR' }], team: [], currencies: [{ code: 'INR', symbol: '₹', rate: 1 }] },
+              ),
+            },
+            ...errorResponses,
+          },
         },
       },
       '/auth/stores': {
@@ -425,9 +422,9 @@ export function buildOpenApiSpec() {
               type: 'object',
               required: ['email', 'name', 'role'],
               properties: { email: { type: 'string' }, name: { type: 'string' }, role: { type: 'string', enum: ['owner', 'admin', 'manager', 'staff', 'pos_cashier'] } },
-            }, { email: 'ops@alderandloom.com', name: 'Riya Patel', role: 'manager' }),
+            }, { email: 'johndoe@example.com', name: 'John Doe', role: 'manager' }),
           },
-          responses: { '201': { description: 'Team member invited', content: jsonContent({ type: 'object' }, { user: { email: 'ops@alderandloom.com', role: 'manager' } }) }, ...errorResponses },
+          responses: { '201': { description: 'Team member invited', content: jsonContent({ type: 'object' }, { member: { id: 'usr_2', email: 'johndoe@example.com', name: 'John Doe', storeRoles: { store_alder: 'manager' } } }) }, ...errorResponses },
         },
       },
 
@@ -570,7 +567,7 @@ export function buildOpenApiSpec() {
           parameters: [storeIdParam, { $ref: '#/components/parameters/IdempotencyKey' }],
           requestBody: {
             required: true,
-            content: jsonContent({ type: 'object' }, { customerName: 'Ananya Verma', customerEmail: 'ananya@example.in', items: [{ productId: 'prod_lamp_01', quantity: 2 }], currency: 'INR' }),
+            content: jsonContent({ type: 'object' }, { customerName: 'John Doe', customerEmail: 'johndoe@example.com', items: [{ productId: 'prod_lamp_01', quantity: 2 }], currency: 'INR' }),
           },
           responses: { '201': { description: 'Order created', content: jsonContent({ type: 'object', properties: { order: { $ref: '#/components/schemas/Order' } } }) }, ...errorResponses },
         },
@@ -700,7 +697,7 @@ export function buildOpenApiSpec() {
           summary: 'Create a customer profile',
           security: bearerSecurity(),
           parameters: [storeIdParam],
-          requestBody: { required: true, content: jsonContent({ type: 'object' }, { name: 'Vikram Nair', email: 'vikram@example.in', group: 'vip' }) },
+          requestBody: { required: true, content: jsonContent({ type: 'object' }, { name: 'John Doe', email: 'johndoe@example.com', group: 'vip' }) },
           responses: { '201': { description: 'Customer created', content: jsonContent({ type: 'object' }) }, ...errorResponses },
         },
       },
@@ -1115,7 +1112,7 @@ export function buildOpenApiSpec() {
             required: true,
             content: jsonContent({ type: 'object' }, { originPincode: '400001', destinationPincode: '110001', weightKg: 1.2, lengthCm: 30, widthCm: 20, heightCm: 15, paymentMode: 'cod', declaredValue: 4500 }),
           },
-          responses: { '200': { description: 'Sorted multi-carrier quotes', content: jsonContent({ type: 'object' }, { chargeableWeightKg: 1.8, zone: 'Metro', quotes: [] }) }, ...errorResponses },
+          responses: { '200': { description: 'Sorted multi-carrier quotes', content: jsonContent({ type: 'object' }, { input: { originPincode: '400001', destinationPincode: '110001', weightKg: 1.2, lengthCm: 30, widthCm: 20, heightCm: 15, paymentMode: 'cod', declaredValue: 4500 }, volumetricWeightKg: 1.8, quotes: [] }) }, ...errorResponses },
         },
       },
       '/stores/{storeId}/connectors/logistics/shipments': {
@@ -1240,7 +1237,7 @@ export function buildOpenApiSpec() {
             required: true,
             content: jsonContent({ type: 'object' }, { items: [{ productId: 'prod_lamp_01', quantity: 2 }], currency: 'INR', country: 'IN', couponCode: 'WELCOME15' }),
           },
-          responses: { '200': { description: 'Computed checkout totals', content: jsonContent({ type: 'object' }, { subtotal: 9000, discountTotal: 1350, shippingTotal: 0, taxTotal: 1377, total: 9027 }) }, ...errorResponses },
+          responses: { '200': { description: 'Computed checkout totals', content: jsonContent({ type: 'object' }, { quote: { subtotal: 9000, discountTotal: 1350, shippingTotal: 0, taxTotal: 1377, total: 9027, currency: 'INR' } }) }, ...errorResponses },
         },
       },
       '/storefront/{slug}/checkout': {
@@ -1251,8 +1248,8 @@ export function buildOpenApiSpec() {
           requestBody: {
             required: true,
             content: jsonContent({ type: 'object' }, {
-              customerName: 'Nadia Lindqvist',
-              customerEmail: 'nadia@nordichomes.se',
+              customerName: 'John Doe',
+              customerEmail: 'johndoe@example.com',
               currency: 'INR',
               paymentProvider: 'phonepe',
               items: [{ productId: 'prod_lamp_01', quantity: 1 }],
@@ -1396,10 +1393,303 @@ export function buildOpenApiSpec() {
           tags: ['Domains & Custom DNS'],
           security: [{ bearerAuth: [] }],
           summary: 'Export BIND zone file, Nginx vhost, or Caddyfile for the custom domain',
-          parameters: [storeIdParam, { name: 'domainId', in: 'path', required: true, schema: { type: 'string' } }, { name: 'format', in: 'query', schema: { type: 'string', enum: ['bind', 'nginx', 'caddy'] } }],
-          responses: { '200': { description: 'Exported configuration file', content: jsonContent({ type: 'object' }) }, ...errorResponses },
+          parameters: [storeIdParam, { name: 'domainId', in: 'path', required: true, schema: { type: 'string' } }, { name: 'format', in: 'query', schema: { type: 'string', enum: ['bind', 'nginx', 'caddy'] }, description: 'Export format: bind, nginx, or caddy.' }],
+          responses: { '200': { description: 'Exported configuration file', content: jsonContent({ type: 'object' }, { format: 'nginx', filename: 'shop.example.com.conf', content: 'server { listen 443 ssl; server_name shop.example.com; }' }) }, ...errorResponses },
+        },
+      },
+
+      // ==================== 10. ADDITIONAL AUTH, MEDIA, VAULT & TEST ENDPOINTS ====================
+      '/auth/mode': {
+        get: {
+          tags: ['Authentication & Stores'],
+          summary: 'Get active runtime environment mode (sandbox or production) and demo login availability',
+          responses: {
+            '200': { description: 'Runtime environment mode', content: jsonContent({ type: 'object', properties: { mode: { type: 'string', description: 'Active environment mode (sandbox or production).' }, demoLoginEnabled: { type: 'boolean', description: 'Whether one-click demo login is enabled.' } } }, { mode: 'sandbox', demoLoginEnabled: true }) },
+          },
+        },
+      },
+      '/auth/password-reset/confirm': {
+        post: {
+          tags: ['Authentication & Stores'],
+          summary: 'Confirm password reset using a one-time reset token and set a new password',
+          requestBody: {
+            required: true,
+            content: jsonContent({
+              type: 'object',
+              required: ['token', 'newPassword'],
+              properties: {
+                token: { type: 'string', description: 'One-time password reset token from POST /auth/password-reset.' },
+                newPassword: { type: 'string', description: 'New password (minimum 8 characters).' },
+              },
+            }, { token: 'rst_demo_token_123', newPassword: 'Test@12345' }),
+          },
+          responses: { '200': { description: 'Password updated successfully', content: jsonContent({ type: 'object' }, { ok: true, message: 'Password updated.' }) }, ...errorResponses },
+        },
+      },
+      '/auth/verify-email': {
+        post: {
+          tags: ['Authentication & Stores'],
+          summary: 'Verify a merchant user email address with a verification token',
+          requestBody: {
+            required: true,
+            content: jsonContent({
+              type: 'object',
+              required: ['token'],
+              properties: { token: { type: 'string', description: 'Email verification token issued at registration.' } },
+            }, { token: 'vrf_demo_token_123' }),
+          },
+          responses: { '200': { description: 'Email verified', content: jsonContent({ type: 'object' }, { ok: true, verified: true }) }, ...errorResponses },
+        },
+      },
+      '/auth/stores/{storeId}/environment': {
+        patch: {
+          tags: ['Authentication & Stores'],
+          security: bearerSecurity(),
+          summary: 'Switch a store between sandbox and production mode',
+          parameters: [storeIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent({
+              type: 'object',
+              required: ['mode'],
+              properties: { mode: { type: 'string', enum: ['sandbox', 'production'], description: 'Target environment mode for the store.' } },
+            }, { mode: 'sandbox' }),
+          },
+          responses: { '200': { description: 'Store environment updated', content: jsonContent({ type: 'object' }, { store: { id: 'store_alder', environmentMode: 'sandbox' }, mode: 'sandbox' }) }, ...errorResponses },
+        },
+      },
+      '/stores/{storeId}/catalog/media': {
+        post: {
+          tags: ['Catalog & Categories'],
+          security: bearerSecurity(),
+          summary: 'Upload a base64-encoded product image or media asset to S3/Silo storage',
+          parameters: [storeIdParam],
+          requestBody: {
+            required: true,
+            content: jsonContent({
+              type: 'object',
+              required: ['filename', 'dataBase64'],
+              properties: {
+                filename: { type: 'string', description: 'Target filename with extension (e.g. lamp.png).' },
+                contentType: { type: 'string', description: 'MIME content type (e.g. image/png, image/jpeg, image/webp).' },
+                dataBase64: { type: 'string', description: 'Base64-encoded binary image payload.' },
+              },
+            }, { filename: 'lamp.png', contentType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' }),
+          },
+          responses: { '201': { description: 'Media asset uploaded', content: jsonContent({ type: 'object' }, { url: '/api/v1/media/ten_1/store_alder/lamp.png', contentType: 'image/png', size: 68 }) }, ...errorResponses },
+        },
+      },
+      '/media/{tenantId}/{storeId}/{filename}': {
+        get: {
+          tags: ['Platform & Observability'],
+          summary: 'Serve an immutable cached media asset uploaded via catalog media',
+          parameters: [
+            { name: 'tenantId', in: 'path', required: true, schema: { type: 'string', example: 'ten_1' }, description: 'Tenant identifier owning the media asset.' },
+            storeIdParam,
+            { name: 'filename', in: 'path', required: true, schema: { type: 'string', example: 'lamp.png' }, description: 'Uploaded asset filename.' },
+          ],
+          responses: {
+            '200': { description: 'Binary image stream with immutable cache headers' },
+            '404': { description: 'Media asset not found' },
+          },
+        },
+      },
+      '/stores/{storeId}/vault/status': {
+        get: {
+          tags: ['Platform & Observability'],
+          security: bearerSecurity(),
+          summary: 'Get HashiCorp Vault / encrypted secret store health and masked integration key previews',
+          parameters: [storeIdParam],
+          responses: { '200': { description: 'Vault health and masked secret metadata', content: jsonContent({ type: 'object' }, { enabled: false, connected: false, kvMount: 'secret', tenantId: 'ten_1', storeId: 'store_alder', thirdPartyIntegrations: [] }) }, ...errorResponses },
+        },
+      },
+      '/stores/{storeId}/vault/secrets/{category}/{provider}': {
+        get: {
+          tags: ['Platform & Observability'],
+          security: bearerSecurity(),
+          summary: 'Read masked secret key metadata for a payment, connector, or integration provider',
+          parameters: [
+            storeIdParam,
+            { name: 'category', in: 'path', required: true, schema: { type: 'string', enum: ['payments', 'connectors', 'integrations'], example: 'payments' }, description: 'Secret category: payments, connectors, or integrations.' },
+            { name: 'provider', in: 'path', required: true, schema: { type: 'string', example: 'razorpay' }, description: 'Provider identifier (e.g. razorpay, stripe, shiprocket).' },
+          ],
+          responses: { '200': { description: 'Masked secret key metadata', content: jsonContent({ type: 'object' }, { enabled: true, category: 'payments', provider: 'razorpay', configuredKeys: ['keyId'], maskedPreviews: { keyId: 'rzp_****9a' } }) }, ...errorResponses },
+        },
+        put: {
+          tags: ['Platform & Observability'],
+          security: bearerSecurity(),
+          summary: 'Write or rotate encrypted provider credentials in the store Vault',
+          parameters: [
+            storeIdParam,
+            { name: 'category', in: 'path', required: true, schema: { type: 'string', enum: ['payments', 'connectors', 'integrations'], example: 'payments' }, description: 'Secret category: payments, connectors, or integrations.' },
+            { name: 'provider', in: 'path', required: true, schema: { type: 'string', example: 'razorpay' }, description: 'Provider identifier.' },
+          ],
+          requestBody: {
+            required: true,
+            content: jsonContent({
+              type: 'object',
+              required: ['secrets'],
+              properties: { secrets: { type: 'object', description: 'Key-value map of provider secret keys to store.' } },
+            }, { secrets: { keyId: 'rzp_test_123456', keySecret: 'secret_abcdef' } }),
+          },
+          responses: { '200': { description: 'Secrets stored and audited', content: jsonContent({ type: 'object' }, { enabled: true, category: 'payments', provider: 'razorpay', configuredKeys: ['keyId', 'keySecret'] }) }, ...errorResponses },
+        },
+        delete: {
+          tags: ['Platform & Observability'],
+          security: bearerSecurity(),
+          summary: 'Delete stored credentials for a provider from the store Vault',
+          parameters: [
+            storeIdParam,
+            { name: 'category', in: 'path', required: true, schema: { type: 'string', enum: ['payments', 'connectors', 'integrations'], example: 'payments' }, description: 'Secret category.' },
+            { name: 'provider', in: 'path', required: true, schema: { type: 'string', example: 'razorpay' }, description: 'Provider identifier.' },
+          ],
+          responses: { '200': { description: 'Secrets deleted', content: jsonContent({ type: 'object' }, { deleted: true }) }, ...errorResponses },
+        },
+      },
+      '/stores/{storeId}/growth/gateways/{gatewayId}/test': {
+        post: {
+          tags: ['Growth, Themes, Payments & AI'],
+          security: bearerSecurity(),
+          summary: 'Test configured payment gateway credentials and connectivity',
+          parameters: [
+            storeIdParam,
+            { name: 'gatewayId', in: 'path', required: true, schema: { type: 'string', example: 'razorpay' }, description: 'Payment gateway identifier (e.g. phonepe, paytm, razorpay, stripe).' },
+          ],
+          responses: { '200': { description: 'Gateway credential test result', content: jsonContent({ type: 'object' }, { ok: true, gatewayId: 'razorpay', mode: 'sandbox', latencyMs: 12 }) }, ...errorResponses },
+        },
+      },
+      '/stores/{storeId}/growth/integrations/{provider}/test': {
+        post: {
+          tags: ['Growth, Themes, Payments & AI'],
+          security: bearerSecurity(),
+          summary: 'Test third-party integration credentials (e.g. Klaviyo, Mailchimp, GA4, Sentry)',
+          parameters: [
+            storeIdParam,
+            { name: 'provider', in: 'path', required: true, schema: { type: 'string', example: 'klaviyo' }, description: 'Third-party integration provider identifier.' },
+          ],
+          responses: { '200': { description: 'Integration connectivity test result', content: jsonContent({ type: 'object' }, { ok: true, provider: 'klaviyo', status: 'connected' }) }, ...errorResponses },
+        },
+      },
+      '/stores/{storeId}/growth/webhooks/{webhookId}/test': {
+        post: {
+          tags: ['Growth, Themes, Payments & AI'],
+          security: bearerSecurity(),
+          summary: 'Send a signed test event payload to a registered outbound webhook endpoint',
+          parameters: [
+            storeIdParam,
+            { name: 'webhookId', in: 'path', required: true, schema: { type: 'string', example: 'wh_1' }, description: 'Registered outbound webhook identifier.' },
+          ],
+          responses: { '200': { description: 'Test webhook delivery status', content: jsonContent({ type: 'object' }, { delivered: true, statusCode: 200, webhookId: 'wh_1' }) }, ...errorResponses },
+        },
+      },
+      '/storefront/tls-ask': {
+        get: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Caddy on-demand TLS domain allowlist check for custom storefront domains',
+          parameters: [
+            { name: 'domain', in: 'query', required: true, schema: { type: 'string', example: 'shop.alderloom.com' }, description: 'Hostname requesting an on-demand TLS certificate.' },
+          ],
+          responses: {
+            '200': { description: 'Domain is verified and allowed for TLS issuance', content: jsonContent({ type: 'object' }, { allow: true, storeSlug: 'alder-loom' }) },
+            '403': { description: 'Domain is not registered or verified' },
+          },
         },
       },
     },
   };
+
+  const LIVE_RESPONSE_EXAMPLES: Record<string, unknown> = {
+    'POST /auth/stores': { store: { id: 'store_india', tenantId: 'ten_1', name: 'Alder India Flagship', slug: 'alder-india', defaultCurrency: 'INR', activeThemeId: 'jaipur-heritage', published: true } },
+    'PATCH /auth/stores/{storeId}': { store: { id: 'store_alder', name: 'Alder & Loom Studio', slug: 'alder-loom', defaultCurrency: 'INR', tagline: 'Handcrafted lighting & living' } },
+    'GET /stores/{storeId}/catalog/products': { products: [{ id: 'prod_lamp_01', storeId: 'store_alder', title: 'Handcrafted Brass Lamp', type: 'physical', status: 'active', price: 4500, sku: 'AL-LAMP-01', stock: 24 }], categories: [{ id: 'cat_lighting', name: 'Lighting', slug: 'lighting' }], pagination: { page: 1, limit: 50, total: 1, totalPages: 1 } },
+    'POST /stores/{storeId}/catalog/products': { product: { id: 'prod_lamp_01', storeId: 'store_alder', title: 'Handcrafted Brass Lamp', type: 'physical', status: 'active', price: 4500, sku: 'AL-LAMP-01', stock: 24 } },
+    'PATCH /stores/{storeId}/catalog/products/{productId}': { product: { id: 'prod_lamp_01', storeId: 'store_alder', title: 'Handcrafted Brass Lamp', price: 4800, status: 'active' } },
+    'POST /stores/{storeId}/catalog/products/{productId}/duplicate': { product: { id: 'prod_lamp_02', storeId: 'store_alder', title: 'Handcrafted Brass Lamp (Copy)', status: 'draft', price: 4500 } },
+    'POST /stores/{storeId}/catalog/categories': { category: { id: 'cat_lighting', storeId: 'store_alder', name: 'Lighting', slug: 'lighting' } },
+    'PATCH /stores/{storeId}/catalog/categories/{categoryId}': { category: { id: 'cat_lighting', storeId: 'store_alder', name: 'Lighting & Decor', slug: 'lighting' } },
+    'GET /stores/{storeId}/commerce/orders': { orders: [{ id: 'ord_9182', orderNumber: 'SV-1001', storeId: 'store_alder', customerName: 'John Doe', customerEmail: 'johndoe@example.com', status: 'confirmed', paymentStatus: 'paid', currency: 'INR', total: 4500, items: [{ productId: 'prod_lamp_01', title: 'Handcrafted Brass Lamp', quantity: 1, unitPrice: 4500 }] }], returns: [], pagination: { page: 1, limit: 50, total: 1, totalPages: 1 } },
+    'POST /stores/{storeId}/commerce/orders': { order: { id: 'ord_9182', orderNumber: 'SV-1001', storeId: 'store_alder', customerName: 'John Doe', customerEmail: 'johndoe@example.com', status: 'pending', paymentStatus: 'pending', currency: 'INR', total: 9000 } },
+    'PATCH /stores/{storeId}/commerce/orders/{orderId}': { order: { id: 'ord_9182', orderNumber: 'SV-1001', status: 'shipped', trackingNumber: 'DEL902310023' } },
+    'POST /stores/{storeId}/commerce/orders/{orderId}/refund': { order: { id: 'ord_9182', status: 'refunded', paymentStatus: 'refunded', refundedAmount: 4500 } },
+    'POST /stores/{storeId}/commerce/returns': { rma: { id: 'rma_1', orderId: 'ord_9182', status: 'requested', reason: 'Damaged in transit' } },
+    'PATCH /stores/{storeId}/commerce/returns/{rmaId}': { rma: { id: 'rma_1', orderId: 'ord_9182', status: 'approved' } },
+    'GET /stores/{storeId}/commerce/pos/state': { sessions: [], posLocations: [{ id: 'loc_1', name: 'Main Counter' }], products: [], recentPosOrders: [] },
+    'POST /stores/{storeId}/commerce/pos/sessions': { session: { id: 'pos_1', storeId: 'store_alder', registerName: 'Main Counter', openingFloat: 5000, status: 'open', openedAt: '2026-12-17T00:00:00.000Z' } },
+    'POST /stores/{storeId}/commerce/pos/checkout': { order: { id: 'ord_pos_1', orderNumber: 'POS-1001', channel: 'pos', status: 'delivered', paymentStatus: 'paid', total: 4500 } },
+    'GET /stores/{storeId}/operations/inventory': { warehouses: [{ id: 'wh_1', name: 'Mumbai Hub', code: 'MUM-01' }], warehouseStocks: [{ warehouseId: 'wh_1', productId: 'prod_lamp_01', available: 24, reserved: 0 }], movements: [], suppliers: [], purchaseOrders: [], products: [] },
+    'POST /stores/{storeId}/operations/inventory/adjust': { stock: { warehouseId: 'wh_1', productId: 'prod_lamp_01', available: 34 }, movement: { id: 'mov_1', delta: 10, reason: 'Restock' } },
+    'POST /stores/{storeId}/operations/purchase-orders': { purchaseOrder: { id: 'po_1', supplierId: 'sup_1', warehouseId: 'wh_1', status: 'ordered', totalCost: 15000 } },
+    'POST /stores/{storeId}/operations/purchase-orders/{poId}/receive': { purchaseOrder: { id: 'po_1', status: 'received', receivedAt: '2026-12-17T00:00:00.000Z' } },
+    'GET /stores/{storeId}/operations/customers': { customers: [{ id: 'cust_1', name: 'John Doe', email: 'johndoe@example.com', group: 'vip', totalSpent: 9000 }], wishlists: [], supportTickets: [], pagination: { page: 1, limit: 50, total: 1, totalPages: 1 } },
+    'POST /stores/{storeId}/operations/customers': { customer: { id: 'cust_1', storeId: 'store_alder', name: 'John Doe', email: 'johndoe@example.com', group: 'vip' } },
+    'PATCH /stores/{storeId}/operations/customers/{customerId}': { customer: { id: 'cust_1', name: 'John Doe', email: 'johndoe@example.com', group: 'wholesale' } },
+    'GET /stores/{storeId}/operations/customers/{customerId}/export': { exportedAt: '2026-12-17T00:00:00.000Z', dataSubject: { id: 'cust_1', name: 'John Doe', email: 'johndoe@example.com' }, orders: [], supportTickets: [] },
+    'POST /stores/{storeId}/operations/support/{ticketId}/reply': { ticket: { id: 'ticket_1', status: 'replied', replies: [{ body: 'Replacement shipped.', at: '2026-12-17T00:00:00.000Z' }] } },
+    'GET /stores/{storeId}/operations/b2b-subscriptions': { companies: [], quotes: [], subscriptions: [] },
+    'POST /stores/{storeId}/operations/b2b/quotes/{quoteId}/convert': { quote: { id: 'q_1', status: 'converted' }, order: { id: 'ord_b2b_1', orderNumber: 'B2B-1001', total: 45000 } },
+    'PATCH /stores/{storeId}/operations/subscriptions/{subId}': { subscription: { id: 'sub_1', status: 'paused' } },
+    'GET /stores/{storeId}/growth/analytics': { totalRevenue: 0, netRevenue: 0, refundedTotal: 0, orderCount: 0, averageOrderValue: 0, taxCollected: 0, discountGiven: 0, uniqueCustomers: 0, returningCustomers: 0, repeatPurchaseRate: 0, lowStockCount: 0, salesByChannel: {}, salesByCategory: [], topProducts: [], dailyTrend: [] },
+    'GET /stores/{storeId}/growth/theme': { themeConfig: { storeId: 'store_alder', themeId: 'minimal-luxury', uiLibrary: 'shadcn', primaryColor: '#0f172a', accentColor: '#2563eb' } },
+    'PATCH /stores/{storeId}/growth/theme': { themeConfig: { storeId: 'store_alder', themeId: 'minimal-luxury', uiLibrary: 'shadcn', primaryColor: '#2563eb' } },
+    'POST /stores/{storeId}/growth/theme/switch': { themeConfig: { storeId: 'store_alder', themeId: 'jaipur-heritage', uiLibrary: 'antd' }, snapshotId: 'snap_1' },
+    'POST /stores/{storeId}/growth/theme/restore': { themeConfig: { storeId: 'store_alder', themeId: 'minimal-luxury', uiLibrary: 'shadcn' } },
+    'GET /stores/{storeId}/growth/marketing': { discounts: [], giftCards: [], cmsPages: [] },
+    'POST /stores/{storeId}/growth/discounts': { discount: { id: 'disc_1', code: 'FESTIVE15', type: 'percent', value: 15, active: true } },
+    'PATCH /stores/{storeId}/growth/discounts/{discountId}': { discount: { id: 'disc_1', code: 'FESTIVE15', active: false } },
+    'POST /stores/{storeId}/growth/gift-cards': { giftCard: { id: 'gc_1', code: 'GIFT-2026-ABCD', balance: 2500, currency: 'INR' } },
+    'POST /stores/{storeId}/growth/cms': { page: { id: 'page_1', title: 'About Us', slug: 'about-us', published: true } },
+    'GET /stores/{storeId}/growth/integrations': { paymentGateways: [], shippingZones: [], taxRules: [], salesChannels: [], apiKeys: [], webhooks: [], automationRules: [], automationLogs: [], currencies: [], vaultEnabled: false, gatewayGuides: {} },
+    'PATCH /stores/{storeId}/growth/payments/{gatewayId}': { gateway: { id: 'gw_1', provider: 'phonepe', enabled: true, mode: 'sandbox' } },
+    'POST /stores/{storeId}/growth/shipping-zones': { zone: { id: 'zone_1', name: 'India Domestic', countries: ['IN'], flatRate: 99 } },
+    'POST /stores/{storeId}/growth/tax-rules': { taxRule: { id: 'tax_1', country: 'IN', ratePercent: 18, name: 'GST 18%' } },
+    'PATCH /stores/{storeId}/growth/tax-rules/{taxId}': { taxRule: { id: 'tax_1', ratePercent: 12, name: 'GST 12%' } },
+    'POST /stores/{storeId}/growth/api-keys': { apiKey: { id: 'key_1', name: 'Storefront Key', scopes: ['catalog:read'], prefix: 'sv_live_' }, plainKeyOnce: 'sv_live_demo_key_once' },
+    'POST /stores/{storeId}/growth/webhooks': { webhook: { id: 'wh_1', url: 'https://hooks.example.com/storevize', events: ['order.created', 'order.paid'], active: true } },
+    'POST /stores/{storeId}/growth/automations': { rule: { id: 'rule_1', name: 'High-Value Order Alert', trigger: 'order.created', active: true } },
+    'POST /stores/{storeId}/growth/currencies': { currency: { code: 'EUR', symbol: '€', rate: 0.011, enabled: true } },
+    'PATCH /stores/{storeId}/growth/currencies/{code}': { currency: { code: 'INR', symbol: '₹', rate: 1, enabled: true } },
+    'GET /stores/{storeId}/connectors': { vaultEnabled: false, connectors: [], summary: { total: 22, enabled: 0 }, listings: [], shipments: [], manifests: [], codRemittances: [], syncLogs: [], settlements: [], warehouses: [], shippableOrders: [] },
+    'PATCH /stores/{storeId}/connectors/{provider}': { connector: { provider: 'amazon', enabled: true, mode: 'sandbox' } },
+    'PUT /stores/{storeId}/connectors/marketplaces/{provider}/mappings': { mapping: { provider: 'amazon', productId: 'prod_lamp_01', externalSku: 'AMZ-LAMP-01' } },
+    'POST /stores/{storeId}/connectors/marketplaces/{provider}/pull-orders': { importedCount: 2, skippedCount: 0, orders: [] },
+    'POST /stores/{storeId}/connectors/logistics/shipments': { shipment: { id: 'shp_1', provider: 'delhivery', awb: 'DEL902310023', status: 'booked', labelUrl: 'https://labels.example.com/DEL902310023.pdf' } },
+    'POST /stores/{storeId}/connectors/logistics/shipments/{shipmentId}/schedule-pickup': { shipment: { id: 'shp_1', status: 'pickup_scheduled', pickupDate: '2026-12-18' } },
+    'POST /stores/{storeId}/connectors/logistics/shipments/{shipmentId}/track': { shipment: { id: 'shp_1', awb: 'DEL902310023', status: 'in_transit', checkpoints: [] } },
+    'POST /stores/{storeId}/connectors/logistics/shipments/{shipmentId}/ndr': { shipment: { id: 'shp_1', ndrAction: 'reattempt', status: 'in_transit' } },
+    'POST /stores/{storeId}/connectors/logistics/shipments/{shipmentId}/cancel': { shipment: { id: 'shp_1', status: 'cancelled' } },
+    'POST /stores/{storeId}/connectors/logistics/manifests': { manifest: { id: 'man_1', provider: 'delhivery', shipmentCount: 1 } },
+    'POST /stores/{storeId}/connectors/logistics/cod/{remittanceId}/settle': { remittance: { id: 'cod_1', status: 'settled', amount: 4500 } },
+    'POST /stores/{storeId}/connectors/webhooks/simulate': { accepted: true, duplicate: false, eventId: 'evt_sim_1' },
+    'GET /storefront': { stores: [{ id: 'store_alder', name: 'Alder & Loom', slug: 'alder-loom', defaultCurrency: 'INR', activeThemeId: 'minimal-luxury' }] },
+    'GET /storefront/{slug}': { store: { id: 'store_alder', name: 'Alder & Loom', slug: 'alder-loom', defaultCurrency: 'INR' }, themeConfig: { themeId: 'minimal-luxury', uiLibrary: 'shadcn' }, categories: [], products: [], reviews: [], cmsPages: [], shippingZones: [], paymentGateways: [], currencies: [] },
+    'POST /storefront/{slug}/checkout': { order: { id: 'ord_9182', orderNumber: 'SV-1001', customerName: 'John Doe', customerEmail: 'johndoe@example.com', status: 'pending', paymentStatus: 'pending', currency: 'INR', total: 4500 } },
+    'POST /storefront/{slug}/payments/initiate': { session: { provider: 'phonepe', orderId: 'ord_9182', merchantTransactionId: 'TXN_9182', redirectUrl: 'https://mercury-uat.phonepe.com/transact/demo' } },
+    'POST /storefront/{slug}/payments/verify': { order: { id: 'ord_9182', orderNumber: 'SV-1001', paymentStatus: 'paid', status: 'confirmed' } },
+    'GET /storefront/{slug}/customer-orders': { orders: [{ id: 'ord_9182', orderNumber: 'SV-1001', status: 'confirmed', total: 4500 }] },
+    'POST /storefront/{slug}/reviews': { review: { id: 'rev_1', productId: 'prod_lamp_01', rating: 5, author: 'John Doe', comment: 'Great build quality.' } },
+    'POST /storefront/{slug}/b2b-quote': { quote: { id: 'q_1', companyName: 'Doe Enterprises', status: 'submitted', items: [] } },
+    'GET /storefront/resolve-host': { resolved: false, host: 'localhost' },
+    'GET /stores/{storeId}/domains': { domains: [], storeSlug: 'alder-loom', defaultStorefrontUrl: 'http://localhost:3100/s/alder-loom', primaryDomain: null, edgeConfig: {}, sandboxVerificationAllowed: false, registrarGuides: {} },
+    'POST /stores/{storeId}/domains': { domain: { id: 'dom_1', hostname: 'shop.mybrand.com', verified: false, txtRecord: '_storevize-verify.shop.mybrand.com' } },
+    'POST /stores/{storeId}/domains/{domainId}/verify': { domain: { id: 'dom_1', hostname: 'shop.mybrand.com', verified: true, sslStatus: 'active' } },
+    'PATCH /stores/{storeId}/domains/{domainId}': { domain: { id: 'dom_1', hostname: 'shop.mybrand.com', isPrimary: true, forceHttps: true } },
+    'DELETE /stores/{storeId}/domains/{domainId}': { deleted: true, domainId: 'dom_1' },
+    'POST /stores/{storeId}/domains/{domainId}/dns-records': { record: { id: 'dns_1', type: 'CNAME', name: 'www', value: 'shop.mybrand.com', ttl: 3600 } },
+    'PATCH /stores/{storeId}/domains/{domainId}/dns-records/{recordId}': { record: { id: 'dns_1', type: 'CNAME', name: 'www', ttl: 600 } },
+    'DELETE /stores/{storeId}/domains/{domainId}/dns-records/{recordId}': { deleted: true, recordId: 'dns_1' },
+  };
+
+  for (const [p, methods] of Object.entries(spec.paths)) {
+    for (const [m, op] of Object.entries(methods as Record<string, any>)) {
+      const ex = LIVE_RESPONSE_EXAMPLES[m.toUpperCase() + ' ' + p];
+      if (!ex) continue;
+      const ok = op.responses?.['200'] || op.responses?.['201'];
+      const json = ok?.content?.['application/json'];
+      if (json && json.example === undefined) {
+        json.example = ex;
+      }
+    }
+  }
+
+  return spec;
 }

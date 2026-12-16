@@ -1,6 +1,6 @@
 # StoreVize — Complete Customer & Self-Hosting Documentation
 
-**StoreVize** is an open-source, multi-tenant, self-hostable e-commerce platform (GNU GPL-3.0) built as an enterprise monorepo with **NestJS 12 (TypeScript)**, **React 19 + Vite 8 + Tailwind CSS 4**, **PostgreSQL 16 (with Row-Level Security)**, **Redis 7**, and **Silo (`pgsty/silo`)** S3-compatible object storage.
+**StoreVize** is an open-source, multi-tenant, self-hostable e-commerce platform (MIT) built as an enterprise monorepo with **NestJS 12 (TypeScript)**, **React 19 + Vite 8 + Tailwind CSS 4**, **PostgreSQL 16 (with Row-Level Security)**, **Redis 7**, and **Silo (`pgsty/silo`)** S3-compatible object storage.
 
 This guide covers everything you need to deploy StoreVize locally or on **AWS**, **Google Cloud Platform (GCP / GCS)**, and **Microsoft Azure**, followed by step-by-step walkthroughs and worked examples for every platform feature.
 

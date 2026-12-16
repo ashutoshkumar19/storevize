@@ -10,7 +10,7 @@ export const APP_IDENTITY = {
   DISPLAY_NAME: 'StoreVize Commerce',
   VERSION: '1.1.0',
   OPENAPI_VERSION: '3.1.0',
-  LICENSE: 'GPL-3.0',
+  LICENSE: 'MIT',
   API_PREFIX: 'api/v1',
   API_BASE_PATH: '/api/v1',
   SUPPORT_EMAIL_DOMAIN: 'storevize.app',

@@ -8,7 +8,6 @@ import {
   ShoppingBag,
   Store as StoreIcon,
   Tag,
-  Terminal,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { StoreVizeLogo, SafeImage } from '../components/ui/Primitives';
@@ -87,7 +86,7 @@ export function LandingPage() {
   const openPublishedStorefront = (slug?: string) => {
     const targetSlug = slug || stores[0]?.slug;
     if (targetSlug) {
-      window.open(getStorefrontLaunchUrl(targetSlug), '_blank', 'noopener,noreferrer');
+      window.open(getStorefrontLaunchUrl(targetSlug), '_blank', 'noopener');
       return;
     }
     setView({ name: 'auth', mode: 'register' });
@@ -123,13 +122,31 @@ export function LandingPage() {
             >
               Docs
             </button>
-            <button
-              type="button"
-              onClick={() => setView({ name: 'auth', mode: 'login' })}
+            <a
+              href="/api/developers/reference"
+              target="_blank"
+              rel="noreferrer"
               className="hover:text-[#1875F0] transition-colors whitespace-nowrap shrink-0"
             >
-              Login
-            </button>
+              API Reference
+            </a>
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setView({ name: 'onboarding' })}
+                className="hover:text-[#1875F0] transition-colors whitespace-nowrap shrink-0"
+              >
+                Create Store
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setView({ name: 'auth', mode: 'login' })}
+                className="hover:text-[#1875F0] transition-colors whitespace-nowrap shrink-0"
+              >
+                Login
+              </button>
+            )}
           </nav>
 
           <div className="shrink-0">
@@ -185,7 +202,7 @@ export function LandingPage() {
             </div>
 
             <p className="mt-4 text-xs text-[#6B7A8C] dark:text-slate-400">
-              GPL-3.0 Open Source · NestJS &amp; PostgreSQL · Self-host in minutes ·{' '}
+              MIT Open Source · NestJS &amp; PostgreSQL · Self-host in minutes ·{' '}
               <button
                 type="button"
                 onClick={() => setView({ name: 'auth', mode: 'login' })}
@@ -262,7 +279,7 @@ export function LandingPage() {
               {/* Right: Framed Instant Site Storefront Visual */}
               <div className="lg:col-span-7 bg-white dark:bg-slate-950 rounded-xl overflow-hidden shadow-lg border border-black/10 flex flex-col">
                 <div className="px-4 py-2.5 bg-[#F4F6F9] dark:bg-slate-900 border-b border-[#E5EAF0] dark:border-slate-800 flex items-center justify-between text-xs text-[#5C6B7A]">
-                  <span className="font-mono-tabular">localhost:3100/?store=your-brand</span>
+                  <span className="font-mono-tabular">localhost:3100/s/your-brand</span>
                   <span className="font-semibold text-[#1875F0]">Dedicated Storefront Port · Custom Domains</span>
                 </div>
                 <div className="flex-1 min-h-[280px] relative">
@@ -485,12 +502,12 @@ export function LandingPage() {
         {/* Self-Hosting & Platform Admin Band  Dark Navy) */}
         <section id="self-hosting" className="bg-[#1F2A37] text-white py-16">
           <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-            <div className="lg:col-span-7">
+            <div className="lg:col-span-12">
               <p className="text-xs font-semibold uppercase tracking-wider text-[#60A5FA]">Self-Hosted Open Source</p>
               <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight mt-2">
                 Deploy StoreVize on your own server with one Docker Compose command
               </h2>
-              <p className="text-sm sm:text-base text-slate-300 mt-3 max-w-xl leading-relaxed">
+              <p className="text-sm sm:text-base text-slate-300 mt-3 max-w-2xl leading-relaxed">
                 Includes separate React SPA &amp; NestJS API containers, background job worker, PostgreSQL 16 with RLS migrations, Redis 7, Silo (S3-compatible) object storage, and Nginx reverse proxy — deploy locally or on AWS, Google Cloud (GCS), and Azure.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
@@ -528,26 +545,6 @@ export function LandingPage() {
                 </a>
               </div>
             </div>
-            <div className="lg:col-span-5 bg-[#151D27] border border-slate-700 rounded-lg p-5 font-mono-tabular text-xs text-slate-300">
-              <div className="flex items-center gap-2 text-slate-400 pb-3 border-b border-slate-800">
-                <Terminal className="w-4 h-4" />
-                <span>Self-Host Quickstart</span>
-              </div>
-              <pre className="mt-3 overflow-x-auto leading-relaxed">
-{`cp .env.example .env
-docker compose up -d --build
-
-# Services provisioned:
-# - backend          (NestJS API :3000)
-# - frontend         (React SPA :8080)
-# - worker           (SMTP & Webhook Processor)
-# - postgres:16      (Primary DB + RLS)
-# - redis:7          (Cache, Idempotency & Revocation)
-# - silo             (pgsty/silo S3 :9000)
-# - vault            (HashiCorp Vault :8200)
-# - nginx            (Edge Proxy :80 & Storefront :3100)`}
-              </pre>
-            </div>
           </div>
         </section>
       </main>
@@ -556,15 +553,22 @@ docker compose up -d --build
         <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5C6B7A] dark:text-slate-400">
           <div className="flex items-center gap-3">
             <StoreVizeLogo />
-            <span>· Open-Source Commerce Platform · GNU GPL v3.0 License</span>
+            <span>· Open-Source Commerce Platform · MIT License</span>
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <button type="button" onClick={() => setView({ name: 'docs' })} className="hover:text-[#1875F0] font-semibold">
               Documentation &amp; Guides
             </button>
-            <button type="button" onClick={() => setView({ name: 'auth', mode: 'login' })} className="hover:text-[#1875F0]">
-              Merchant Login
+            <button
+              type="button"
+              onClick={() => (user ? setView({ name: 'admin', section: 'overview' }) : setView({ name: 'auth', mode: 'login' }))}
+              className="hover:text-[#1875F0]"
+            >
+              {user ? 'Control Panel' : 'Merchant Login'}
             </button>
+            <a href="/api/developers/reference" target="_blank" rel="noreferrer" className="hover:text-[#1875F0] font-semibold">
+              Developer API Reference
+            </a>
             <a href="/api/docs" target="_blank" rel="noreferrer" className="hover:text-[#1875F0]">
               Swagger API Docs
             </a>

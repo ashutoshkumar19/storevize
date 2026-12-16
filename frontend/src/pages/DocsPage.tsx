@@ -25,7 +25,7 @@ import {
   getChapterById,
   searchDocs,
 } from '../data/docs';
-import { apiRequest } from '../lib/api';
+import { apiRequest, getStorefrontLaunchUrl } from '../lib/api';
 import { type AdminSection, type SessionUser, useAppStore } from '../store/useAppStore';
 import type { CurrencyRate, Store } from '../../../shared/types';
 
@@ -110,12 +110,13 @@ export function DocsPage({
     [chapter.categoryId],
   );
 
-  // Sync URL query param (?docs=<chapterId>) without full page reload
+  // Sync URL path (/docs/<chapterId>) without full page reload
   useEffect(() => {
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('docs', chapter.id);
-      window.history.replaceState({}, '', url.toString());
+      const target = `/docs/${encodeURIComponent(chapter.id)}`;
+      if (window.location.pathname !== target || window.location.search) {
+        window.history.replaceState({}, '', target);
+      }
     } catch {
       // ignore sandbox history errors
     }
@@ -139,6 +140,14 @@ export function DocsPage({
 
   const selectChapter = (chapterId: string, subsectionId?: string) => {
     setActiveChapterId(chapterId);
+    try {
+      const target = `/docs/${encodeURIComponent(chapterId)}`;
+      if (window.location.pathname !== target) {
+        window.history.pushState({}, '', target);
+      }
+    } catch {
+      // ignore
+    }
     setMobileNavOpen(false);
     setSearchFocused(false);
     setSearchQuery('');
@@ -164,26 +173,18 @@ export function DocsPage({
   };
 
   const handleCopyChapterLink = async () => {
+    const shareUrl = `${window.location.origin}/docs/${encodeURIComponent(chapter.id)}`;
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('docs', chapter.id);
-      await navigator.clipboard.writeText(url.toString());
+      await navigator.clipboard.writeText(shareUrl);
       setLinkCopied(true);
       pushToast('success', 'Direct documentation link copied to clipboard.');
       window.setTimeout(() => setLinkCopied(false), 1800);
     } catch {
-      pushToast('info', `Share link: ?docs=${chapter.id}`);
+      pushToast('info', `Share link: /docs/${chapter.id}`);
     }
   };
 
   const handleReturnToApp = () => {
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('docs');
-      window.history.replaceState({}, '', url.toString());
-    } catch {
-      // ignore
-    }
     if (user && returnToAdminSection) {
       setView({ name: 'admin', section: returnToAdminSection });
     } else if (user) {
@@ -197,7 +198,7 @@ export function DocsPage({
     const target = action.target;
     if (target.type === 'openapi') return;
     if (target.type === 'storefront') {
-      setView({ name: 'storefront', slug: target.slug });
+      window.open(getStorefrontLaunchUrl(target.slug), '_blank', 'noopener');
       return;
     }
     if (user) {

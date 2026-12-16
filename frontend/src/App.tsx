@@ -1,11 +1,12 @@
 /**
  * @license
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: MIT
  */
 
 import React, { Component, Suspense, lazy, useEffect, useState } from 'react';
 import { ToastHost } from './components/ui/Primitives';
-import { apiRequest, getAuthToken } from './lib/api';
+import { apiRequest, getAppBaseUrl, getAuthToken, isStorefrontPort } from './lib/api';
+import { parsePathToView } from './lib/router';
 import type { CurrencyRate, Store } from '../../shared/types';
 import { type SessionUser, useAppStore } from './store/useAppStore';
 
@@ -74,8 +75,18 @@ function PageLoadingFallback({ label = 'Loading StoreVize…' }: { label?: strin
 }
 
 export default function App() {
-  const { view, setView, setSession, clearSession, pushToast } = useAppStore();
+  const { view, user, setView, setSession, clearSession, pushToast } = useAppStore();
   const [bootstrapping, setBootstrapping] = useState(false);
+
+  // Sync browser Back/Forward buttons with URL path routing
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parsePathToView(window.location.pathname, window.location.search);
+      useAppStore.setState({ view: next });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   // Hydrate persisted session on browser refresh & support deep links (?docs=, ?autostart=1, ?store=, custom domains)
   useEffect(() => {
@@ -95,17 +106,17 @@ export default function App() {
 
     const resetToken = params.get('resetToken');
     if (resetToken) {
-      setView({ name: 'auth', mode: 'reset-confirm', resetToken });
+      setView({ name: 'auth', mode: 'reset-confirm', resetToken }, { replace: true });
       return;
     }
     const docsParam = params.get('docs');
     if (docsParam !== null) {
-      setView({ name: 'docs', chapterId: docsParam === '1' || docsParam === '' ? undefined : docsParam });
+      setView({ name: 'docs', chapterId: docsParam === '1' || docsParam === '' ? undefined : docsParam }, { replace: true });
       return;
     }
     const storeSlug = params.get('store');
     if (storeSlug) {
-      setView({ name: 'storefront', slug: storeSlug });
+      setView({ name: 'storefront', slug: storeSlug }, { replace: true });
       return;
     }
     if (params.get('autostart') === '1') {
@@ -116,7 +127,7 @@ export default function App() {
       })
         .then((res) => {
           setSession(res.token, res.user, res.stores, res.currencies);
-          setView({ name: 'admin', section: 'overview' });
+          setView({ name: 'admin', section: 'overview' }, { replace: true });
         })
         .catch((err) => {
           pushToast('error', err instanceof Error ? err.message : 'Auto-start failed.');
@@ -125,14 +136,21 @@ export default function App() {
       return;
     }
 
-    // Dedicated storefront port (e.g. :3100) opens the storefront directly instead of SaaS admin landing
-    const sfPort = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_STOREFRONT_PORT || '3100';
-    if (window.location.port === sfPort) {
+    // Dedicated storefront port (e.g. :3100 or :3001) serves ONLY storefronts; redirect non-storefront paths to default app port
+    if (isStorefrontPort()) {
+      const parsed = parsePathToView(window.location.pathname, window.location.search);
+      if (parsed.name === 'storefront') {
+        return;
+      }
+      if (window.location.pathname !== '/' && window.location.pathname !== '') {
+        window.location.replace(`${getAppBaseUrl()}${window.location.pathname}${window.location.search}`);
+        return;
+      }
       setBootstrapping(true);
       apiRequest<{ stores: Array<{ slug: string }> }>('/storefront')
         .then((res) => {
           if (res.stores?.[0]?.slug) {
-            setView({ name: 'storefront', slug: res.stores[0].slug });
+            setView({ name: 'storefront', slug: res.stores[0].slug }, { replace: true });
           }
         })
         .catch(() => undefined)
@@ -149,13 +167,21 @@ export default function App() {
       )
         .then((res) => {
           if (res.resolved && res.storeSlug) {
-            setView({ name: 'storefront', slug: res.storeSlug });
+            setView({ name: 'storefront', slug: res.storeSlug }, { replace: true });
           }
         })
         .catch(() => undefined)
         .finally(() => setBootstrapping(false));
     }
   }, [setSession, clearSession, setView, pushToast]);
+
+  // Guard protected routes when unauthenticated
+  useEffect(() => {
+    if (bootstrapping || getAuthToken()) return;
+    if (!user && (view.name === 'admin' || view.name === 'onboarding' || view.name === 'platform')) {
+      setView({ name: 'auth', mode: 'login' }, { replace: true });
+    }
+  }, [bootstrapping, user, view.name, setView]);
 
   return (
     <AppErrorBoundary>

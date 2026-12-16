@@ -4,7 +4,7 @@ const SESSION_TOKEN_KEY = 'storevize_auth_token_v1';
 
 function readStoredToken(): string | null {
   try {
-    return window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+    return window.localStorage.getItem(SESSION_TOKEN_KEY) || window.sessionStorage.getItem(SESSION_TOKEN_KEY);
   } catch {
     return null;
   }
@@ -16,8 +16,10 @@ export function setAuthToken(token: string | null): void {
   memoryAuthToken = token;
   try {
     if (token) {
+      window.localStorage.setItem(SESSION_TOKEN_KEY, token);
       window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
     } else {
+      window.localStorage.removeItem(SESSION_TOKEN_KEY);
       window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
     }
   } catch {
@@ -65,6 +67,44 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   return data as T;
 }
 
+export function getStorefrontPort(): string {
+  return (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_STOREFRONT_PORT || '3100';
+}
+
+export function isStorefrontPort(): boolean {
+  return window.location.port === getStorefrontPort();
+}
+
+export function getAppBaseUrl(): string {
+  const envAppOrigin = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_APP_ORIGIN;
+  if (envAppOrigin && envAppOrigin.trim()) {
+    return envAppOrigin.trim().replace(/\/+$/, '');
+  }
+  const sfPort = getStorefrontPort();
+  if (window.location.port === sfPort) {
+    const envAppPort = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_APP_PORT;
+    if (envAppPort !== undefined) {
+      const p = envAppPort.trim();
+      const omitPort = !p || (window.location.protocol === 'http:' && p === '80') || (window.location.protocol === 'https:' && p === '443');
+      return omitPort
+        ? `${window.location.protocol}//${window.location.hostname}`
+        : `${window.location.protocol}//${window.location.hostname}:${p}`;
+    }
+    if (document.referrer) {
+      try {
+        const ref = new URL(document.referrer);
+        if (ref.hostname === window.location.hostname && ref.port !== sfPort) {
+          return ref.origin;
+        }
+      } catch {
+        // ignore invalid referrer
+      }
+    }
+    return `${window.location.protocol}//${window.location.hostname}`;
+  }
+  return window.location.origin;
+}
+
 export function getStorefrontLaunchUrl(slug: string, customDomain?: string): string {
   const host = window.location.hostname;
   const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local');
@@ -74,11 +114,11 @@ export function getStorefrontLaunchUrl(slug: string, customDomain?: string): str
   }
   const envOrigin = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_STOREFRONT_ORIGIN;
   if (envOrigin && envOrigin.trim()) {
-    return `${envOrigin.trim().replace(/\/+$/, '')}/?store=${encodeURIComponent(slug)}`;
+    return `${envOrigin.trim().replace(/\/+$/, '')}/s/${encodeURIComponent(slug)}`;
   }
-  const sfPort = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_STOREFRONT_PORT || '3100';
+  const sfPort = getStorefrontPort();
   const proto = window.location.protocol;
-  return `${proto}//${host}:${sfPort}/?store=${encodeURIComponent(slug)}`;
+  return `${proto}//${host}:${sfPort}/s/${encodeURIComponent(slug)}`;
 }
 
 export async function uploadStoreMedia(

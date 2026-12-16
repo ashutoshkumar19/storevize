@@ -13,6 +13,7 @@ import { SERVER_CONFIG } from './config/backend.config';
 import { MetricsService } from './core/observability/metrics.service';
 import { GlobalHttpExceptionFilter } from './core/security/http-exception.filter';
 import { createHttpSecurityMiddleware } from './core/security/http-security.middleware';
+import { buildDevDocsHtml } from './modules/platform/dev-docs';
 
 function buildSwaggerHtml(): string {
   return `<!DOCTYPE html>
@@ -46,8 +47,8 @@ function buildSwaggerHtml(): string {
     </div>
   </div>
   <div id="swagger-ui"></div>
-  <script src="/api/docs/assets/swagger-ui-bundle.js"></script>
-  <script src="/api/docs/assets/swagger-ui-standalone-preset.js"></script>
+    <script src="/api/docs/assets/swagger-ui-bundle.js"></script>
+    <script src="/api/docs/assets/swagger-ui-standalone-preset.js"></script>
   <script>
     window.onload = function () {
       window.ui = SwaggerUIBundle({
@@ -100,9 +101,30 @@ async function bootstrap() {
   expressApp.get(`${APP_IDENTITY.API_BASE_PATH}/docs`, serveSwagger);
   expressApp.get(`${APP_IDENTITY.API_BASE_PATH}/docs/`, serveSwagger);
 
+  // Professional Tangocard-inspired developer documentation (/api/developers/reference and /api/v1/developers/reference)
+  const devDocsHtml = buildDevDocsHtml();
+  const serveDevDocs = (_req: express.Request, res: express.Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.status(200).send(devDocsHtml);
+  };
+  expressApp.get('/api/developers/reference', serveDevDocs);
+  expressApp.get('/api/developers/reference/', serveDevDocs);
+  expressApp.get(`${APP_IDENTITY.API_BASE_PATH}/developers/reference`, serveDevDocs);
+  expressApp.get(`${APP_IDENTITY.API_BASE_PATH}/developers/reference/`, serveDevDocs);
+  expressApp.get('/api/developers', (_req: express.Request, res: express.Response) => res.redirect(302, '/api/developers/reference'));
+  expressApp.get('/api/developers/', (_req: express.Request, res: express.Response) => res.redirect(302, '/api/developers/reference'));
+  expressApp.get(`${APP_IDENTITY.API_BASE_PATH}/developers`, (_req: express.Request, res: express.Response) => res.redirect(302, `${APP_IDENTITY.API_BASE_PATH}/developers/reference`));
+  expressApp.get(`${APP_IDENTITY.API_BASE_PATH}/developers/`, (_req: express.Request, res: express.Response) => res.redirect(302, `${APP_IDENTITY.API_BASE_PATH}/developers/reference`));
+
   // Consistent error envelope without stack trace or internal path leakage
   app.useGlobalFilters(new GlobalHttpExceptionFilter(metrics));
   app.setGlobalPrefix(APP_IDENTITY.API_PREFIX);
+
+  // Root health endpoint: GET / returns 200 with {"message": "API is running"}
+  expressApp.get('/', (_req: express.Request, res: express.Response) => {
+    res.status(200).json({ message: 'API is running' });
+  });
 
   const isProd = process.env.NODE_ENV === 'production';
   const serveFrontend = process.env.SERVE_FRONTEND !== 'false';

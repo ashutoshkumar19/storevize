@@ -2,6 +2,8 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   Eye,
@@ -9,6 +11,8 @@ import {
   Globe,
   GripVertical,
   History,
+  Maximize2,
+  Minimize2,
   Monitor,
   Plus,
   Save,
@@ -74,6 +78,7 @@ const SECTION_TEMPLATES: { type: PageSectionType; label: string; defaultTitle: s
 export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; onStoreUpdated: (s: Store) => void }) {
   const { setView, pushToast } = useAppStore();
   const [config, setConfig] = useState<ThemeConfig | null>(null);
+  const [publishedThemeId, setPublishedThemeId] = useState<ThemeId | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [switchingTheme, setSwitchingTheme] = useState<ThemeId | null>(null);
@@ -81,17 +86,22 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [showPreview, setShowPreview] = useState(true);
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
   const [themeSearch, setThemeSearch] = useState('');
   const [industryFilter, setIndustryFilter] = useState<string>('All');
   const [modeFilter, setModeFilter] = useState<'all' | 'light' | 'dark'>('all');
   const [layoutFilter, setLayoutFilter] = useState<string>('all');
+  const [themePage, setThemePage] = useState(1);
+  const [uiLibPage, setUiLibPage] = useState(1);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const ITEMS_PER_PAGE = 6;
 
   const loadTheme = useCallback(async () => {
     setLoading(true);
     try {
       const res = await apiRequest<{ themeConfig: ThemeConfig }>(`/stores/${store.id}/growth/theme`);
       setConfig(res.themeConfig);
+      setPublishedThemeId(res.themeConfig.themeId);
       setSelectedSectionId(res.themeConfig.sections[0]?.id ?? null);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Unable to load theme configuration.');
@@ -104,49 +114,45 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
     void loadTheme();
   }, [loadTheme]);
 
-  const handleSwitchTheme = async (themeId: ThemeId) => {
+  const handleSwitchTheme = (themeId: ThemeId) => {
+    if (!config) return;
+    const def = ALL_THEMES_ALPHABETICAL.find((t) => t.id === themeId);
+    if (!def) return;
     setSwitchingTheme(themeId);
-    try {
-      const res = await apiRequest<{ themeConfig: ThemeConfig }>(`/stores/${store.id}/growth/theme/switch`, {
-        method: 'POST',
-        body: JSON.stringify({ themeId, uiLibrary: config?.uiLibrary ?? 'native' }),
-      });
-      setConfig(res.themeConfig);
-      setSelectedSectionId(res.themeConfig.sections[0]?.id ?? null);
-      onStoreUpdated({ ...store, activeThemeId: themeId });
-      pushToast(
-        'success',
-        `Switched "${store.name}" to ${ALL_THEMES_ALPHABETICAL.find((t) => t.id === themeId)?.name}. Catalog & orders preserved.`,
-      );
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Theme switch failed.');
-    } finally {
-      setSwitchingTheme(null);
-    }
+    setConfig({
+      ...config,
+      themeId,
+      primaryColor: def.previewSwatches[1] || config.primaryColor,
+      accentColor: def.previewSwatches[2] || config.accentColor,
+      backgroundColor: def.previewSwatches[0] || config.backgroundColor,
+      announcementText: def.announcementText || config.announcementText,
+    });
+    setSwitchingTheme(null);
+    pushToast(
+      'info',
+      `Previewing "${def.name}". Click "Publish Changes" to push this theme to your live storefront.`,
+    );
   };
 
-  const handleSelectUiLibrary = async (uiLibrary: UiLibraryId) => {
+  const handleSelectUiLibrary = (uiLibrary: UiLibraryId) => {
     if (!config) return;
     setConfig({ ...config, uiLibrary });
-    setSaving(true);
-    try {
-      const res = await apiRequest<{ themeConfig: ThemeConfig }>(`/stores/${store.id}/growth/theme`, {
-        method: 'PATCH',
-        body: JSON.stringify({ uiLibrary }),
-      });
-      setConfig(res.themeConfig);
-      pushToast('success', `Storefront UI library updated to ${UI_LIBRARY_MAP[uiLibrary].name} (${UI_LIBRARY_MAP[uiLibrary].version}).`);
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Failed to update UI component library.');
-    } finally {
-      setSaving(false);
-    }
+    pushToast(
+      'info',
+      `Previewing ${UI_LIBRARY_MAP[uiLibrary].name}. Click "Publish Changes" to update your live storefront.`,
+    );
   };
 
   const handleSaveTheme = async () => {
     if (!config) return;
     setSaving(true);
     try {
+      if (publishedThemeId && config.themeId !== publishedThemeId) {
+        await apiRequest<{ themeConfig: ThemeConfig }>(`/stores/${store.id}/growth/theme/switch`, {
+          method: 'POST',
+          body: JSON.stringify({ themeId: config.themeId, uiLibrary: config.uiLibrary ?? 'native' }),
+        });
+      }
       const res = await apiRequest<{ themeConfig: ThemeConfig }>(`/stores/${store.id}/growth/theme`, {
         method: 'PATCH',
         body: JSON.stringify({
@@ -162,6 +168,8 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
         }),
       });
       setConfig(res.themeConfig);
+      setPublishedThemeId(res.themeConfig.themeId);
+      onStoreUpdated({ ...store, activeThemeId: res.themeConfig.themeId });
       pushToast('success', 'Storefront layout, UI component library & design tokens published.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Failed to publish theme.');
@@ -289,7 +297,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
             </button>
             <button
               type="button"
-              onClick={() => window.open(getStorefrontLaunchUrl(store.slug, store.customDomain), '_blank', 'noopener,noreferrer')}
+              onClick={() => window.open(getStorefrontLaunchUrl(store.slug, store.customDomain), '_blank', 'noopener')}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 hover:bg-[#F4F6F9] dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <ExternalLink className="w-3.5 h-3.5" /> Open Storefront (New Tab)
@@ -382,6 +390,10 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
               .includes(q);
           return matchesGroup && matchesMode && matchesLayout && matchesQ;
         });
+        const totalThemePages = Math.max(1, Math.ceil(filteredThemes.length / ITEMS_PER_PAGE));
+        const safeThemePage = Math.min(themePage, totalThemePages);
+        const pagedThemes = filteredThemes.slice((safeThemePage - 1) * ITEMS_PER_PAGE, safeThemePage * ITEMS_PER_PAGE);
+
         return (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -390,7 +402,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                 <button
                   key={group}
                   type="button"
-                  onClick={() => setIndustryFilter(group)}
+                  onClick={() => { setIndustryFilter(group); setThemePage(1); }}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition whitespace-nowrap ${
                     industryFilter === group
                       ? 'bg-[#1875F0] text-white border-[#1875F0]'
@@ -407,7 +419,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                   <button
                     key={m}
                     type="button"
-                    onClick={() => setModeFilter(m)}
+                    onClick={() => { setModeFilter(m); setThemePage(1); }}
                     className={`px-2.5 py-1 rounded capitalize font-medium transition ${
                       modeFilter === m
                         ? 'bg-[#1875F0] text-white'
@@ -421,7 +433,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
               <select
                 aria-label="Filter by hero layout"
                 value={layoutFilter}
-                onChange={(e) => setLayoutFilter(e.target.value)}
+                onChange={(e) => { setLayoutFilter(e.target.value); setThemePage(1); }}
                 className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded-md text-[#1C2532] dark:text-slate-200"
               >
                 <option value="all">All 16 Layouts</option>
@@ -436,20 +448,41 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                 <input
                   type="search"
                   value={themeSearch}
-                  onChange={(e) => setThemeSearch(e.target.value)}
+                  onChange={(e) => { setThemeSearch(e.target.value); setThemePage(1); }}
                   placeholder={`Search ${ALL_THEMES_ALPHABETICAL.length} themes (A–Z)...`}
                   className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded-md"
                 />
               </div>
             </div>
           </div>
-          <p className="text-xs text-[#5C6B7A] dark:text-slate-400">
-            Showing <strong className="text-[#1C2532] dark:text-slate-200 font-mono-tabular">{filteredThemes.length}</strong> of{' '}
-            <span className="font-mono-tabular">{ALL_THEMES_ALPHABETICAL.length}</span> themes · Sorted alphabetically (A–Z)
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C6B7A] dark:text-slate-400">
+            <p>
+              Showing <strong className="text-[#1C2532] dark:text-slate-200 font-mono-tabular">{pagedThemes.length}</strong> of{' '}
+              <strong className="text-[#1C2532] dark:text-slate-200 font-mono-tabular">{filteredThemes.length}</strong> themes · Page{' '}
+              <span className="font-mono-tabular">{safeThemePage}</span> of <span className="font-mono-tabular">{totalThemePages}</span>
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeThemePage <= 1}
+                onClick={() => setThemePage(safeThemePage - 1)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 disabled:opacity-40 hover:bg-[#F4F6F9] dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Prev
+              </button>
+              <button
+                type="button"
+                disabled={safeThemePage >= totalThemePages}
+                onClick={() => setThemePage(safeThemePage + 1)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 disabled:opacity-40 hover:bg-[#F4F6F9] dark:hover:bg-slate-800"
+              >
+                Next <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {filteredThemes.map((t) => {
+            {pagedThemes.map((t) => {
               const isActive = config.themeId === t.id;
               return (
                 <div
@@ -530,8 +563,12 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
         );
       })()}
 
-      {/* TAB 1B: STOREFRONT UI COMPONENT LIBRARIES (9 LIBRARIES) */}
-      {activeTab === 'uilib' && (
+      {/* TAB 1B: STOREFRONT UI COMPONENT LIBRARIES (9 LIBRARIES, PAGINATED 6 PER PAGE) */}
+      {activeTab === 'uilib' && (() => {
+        const totalUiPages = Math.max(1, Math.ceil(UI_LIBRARIES.length / ITEMS_PER_PAGE));
+        const safeUiPage = Math.min(uiLibPage, totalUiPages);
+        const pagedUiLibs = UI_LIBRARIES.slice((safeUiPage - 1) * ITEMS_PER_PAGE, safeUiPage * ITEMS_PER_PAGE);
+        return (
         <div className="space-y-4">
           <div className="rounded-lg border border-[#DCE3EC] dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -542,13 +579,36 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                 Choose the UI design system used to render all storefront buttons, inputs, cards, headers, steppers, drawers, and modals alongside your active theme.
               </p>
             </div>
-            <span className="text-xs font-mono-tabular text-[#1875F0] font-semibold">
-              Active: {UI_LIBRARY_MAP[config.uiLibrary ?? 'native'].name} ({UI_LIBRARY_MAP[config.uiLibrary ?? 'native'].version})
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-mono-tabular text-[#1875F0] font-semibold">
+                Active: {UI_LIBRARY_MAP[config.uiLibrary ?? 'native'].name} ({UI_LIBRARY_MAP[config.uiLibrary ?? 'native'].version})
+              </span>
+              <div className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  disabled={safeUiPage <= 1}
+                  onClick={() => setUiLibPage(safeUiPage - 1)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 disabled:opacity-40 hover:bg-[#F4F6F9] dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Prev
+                </button>
+                <span className="font-mono-tabular text-[#5C6B7A] dark:text-slate-400 px-1">
+                  {safeUiPage}/{totalUiPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeUiPage >= totalUiPages}
+                  onClick={() => setUiLibPage(safeUiPage + 1)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 disabled:opacity-40 hover:bg-[#F4F6F9] dark:hover:bg-slate-800"
+                >
+                  Next <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {UI_LIBRARIES.map((lib) => {
+            {pagedUiLibs.map((lib) => {
               const isSelected = (config.uiLibrary ?? 'native') === lib.id;
               return (
                 <div
@@ -638,7 +698,8 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
             })}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 2: VISUAL SECTION PAGE BUILDER */}
       {activeTab === 'builder' && (
@@ -1315,14 +1376,25 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
       )}
 
       {/* LIVE RESPONSIVE PREVIEW STAGE */}
-      {showPreview && (
+      {showPreview && !previewFullscreen && (
         <div className="rounded-lg border border-[#DCE3EC] dark:border-slate-800 bg-[#F4F6F9] dark:bg-slate-950 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C6B7A] dark:text-slate-400 mb-3">
             <span>
               Live Interactive Storefront Preview · <strong className="text-[#1C2532] dark:text-slate-200">{config.themeId}</strong> · UI Kit:{' '}
               <strong className="text-[#1875F0]">{UI_LIBRARY_MAP[config.uiLibrary ?? 'native'].name}</strong> ({viewport})
             </span>
-            <span>Edits reflect immediately before publishing</span>
+            <div className="flex items-center gap-3">
+              <span>Edits reflect immediately before publishing</span>
+              <button
+                type="button"
+                onClick={() => setPreviewFullscreen(true)}
+                title="Expand Live Preview to Full Screen"
+                aria-label="Expand Live Preview to Full Screen"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 hover:bg-[#E2E8F0] dark:hover:bg-slate-800 font-semibold transition-colors"
+              >
+                <Maximize2 className="w-3.5 h-3.5" /> Full Screen
+              </button>
+            </div>
           </div>
           <div
             className={`mx-auto border border-[#CBD5E1] dark:border-slate-800 rounded-lg overflow-hidden shadow-lg bg-white transition-all duration-300 ${
@@ -1330,6 +1402,96 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
             }`}
           >
             <div className="max-h-[680px] overflow-y-auto">
+              <StorefrontEngine slug={store.slug} embeddedPreview overrideThemeConfig={config} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FULL-SCREEN LIVE PREVIEW WITH TOP THEME SWITCHER BAR & EXIT BUTTON */}
+      {showPreview && previewFullscreen && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-[#0F172A]">
+          <div className="bg-[#1F2A37] text-slate-200 border-b border-slate-700 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-semibold text-white">
+                Live Preview: {store.name}
+              </span>
+              <div className="inline-flex rounded-md border border-slate-600 bg-[#263343] p-0.5">
+                {(
+                  [
+                    ['desktop', Monitor, 'Desktop'],
+                    ['tablet', Tablet, 'Tablet'],
+                    ['mobile', Smartphone, 'Mobile'],
+                  ] as const
+                ).map(([vp, Icon, label]) => (
+                  <button
+                    key={vp}
+                    type="button"
+                    onClick={() => setViewport(vp)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs transition ${
+                      viewport === vp ? 'bg-[#1875F0] text-white' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" /> {label}
+                  </button>
+                ))}
+              </div>
+              <label htmlFor="fs-theme-select" className="text-slate-400">
+                Theme:
+              </label>
+              <select
+                id="fs-theme-select"
+                value={config.themeId}
+                onChange={(e) => handleSwitchTheme(e.target.value as ThemeId)}
+                className="bg-[#263343] border border-slate-600 rounded px-2 py-1 text-xs text-white"
+              >
+                {ALL_THEMES_ALPHABETICAL.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <label htmlFor="fs-uilib-select" className="text-slate-400">
+                UI Kit:
+              </label>
+              <select
+                id="fs-uilib-select"
+                value={config.uiLibrary ?? 'native'}
+                onChange={(e) => handleSelectUiLibrary(e.target.value as UiLibraryId)}
+                className="bg-[#263343] border border-slate-600 rounded px-2 py-1 text-xs text-white"
+              >
+                {UI_LIBRARIES.map((lib) => (
+                  <option key={lib.id} value={lib.id}>
+                    {lib.name} ({lib.version})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveTheme()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1875F0] hover:bg-[#1261C9] text-white font-semibold disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" /> {saving ? 'Publishing…' : 'Publish Changes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewFullscreen(false)}
+                aria-label="Exit Full Screen"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-500 bg-slate-800 hover:bg-slate-700 text-white font-semibold"
+              >
+                <Minimize2 className="w-3.5 h-3.5" /> Exit Full Screen
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto bg-[#0F172A] p-4">
+            <div
+              className={`mx-auto border border-slate-700 rounded-lg overflow-hidden shadow-2xl bg-white transition-all duration-300 ${
+                viewport === 'mobile' ? 'max-w-[390px]' : viewport === 'tablet' ? 'max-w-[768px]' : 'w-full'
+              }`}
+            >
               <StorefrontEngine slug={store.slug} embeddedPreview overrideThemeConfig={config} />
             </div>
           </div>

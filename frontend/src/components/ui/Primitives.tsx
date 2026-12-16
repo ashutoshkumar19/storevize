@@ -84,7 +84,7 @@ export function ToastHost() {
 
   return (
     <div
-      className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
+      className="fixed bottom-5 left-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
       role="region"
       aria-label="Notifications"
       aria-live="polite"
@@ -93,7 +93,7 @@ export function ToastHost() {
         <div
           key={t.id}
           role={t.kind === 'error' ? 'alert' : 'status'}
-          className="pointer-events-auto flex items-start gap-2.5 px-4 py-3 rounded-md bg-[#1F2A37] dark:bg-slate-100 text-white dark:text-slate-900 shadow-lg border border-slate-700 dark:border-slate-200 text-sm"
+          className="pointer-events-auto flex items-start gap-2.5 px-4 py-3 rounded-md bg-[#1F2A37]/80 dark:bg-slate-100/85 backdrop-blur-md text-white dark:text-slate-900 shadow-lg border border-slate-700/70 dark:border-slate-200/80 text-sm"
         >
           {t.kind === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />}
           {t.kind === 'error' && <AlertCircle className="w-4 h-4 text-rose-400 dark:text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />}

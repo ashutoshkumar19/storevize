@@ -72,6 +72,49 @@ type StorefrontSubPage =
   | { kind: 'account' }
   | { kind: 'cms'; slug: string };
 
+function subPageToPath(storeSlug: string, page: StorefrontSubPage): string {
+  const base = `/s/${encodeURIComponent(storeSlug)}`;
+  switch (page.kind) {
+    case 'home':
+      return base;
+    case 'catalog':
+      return page.categoryId ? `${base}/catalog?category=${encodeURIComponent(page.categoryId)}` : `${base}/catalog`;
+    case 'product':
+      return `${base}/products/${encodeURIComponent(page.productId)}`;
+    case 'checkout':
+      return `${base}/checkout`;
+    case 'confirmation':
+      return `${base}/confirmation`;
+    case 'account':
+      return `${base}/account`;
+    case 'cms':
+      return `${base}/pages/${encodeURIComponent(page.slug)}`;
+  }
+}
+
+function parseStorefrontSubPage(storeSlug: string, pathname: string, search: string): StorefrontSubPage {
+  const prefix = `/s/${encodeURIComponent(storeSlug)}`;
+  const clean = pathname.replace(/\/+$/, '');
+  if (!clean.startsWith(prefix)) return { kind: 'home' };
+  const rest = clean.slice(prefix.length).replace(/^\/+/, '');
+  if (!rest) return { kind: 'home' };
+  if (rest === 'catalog') {
+    const cat = new URLSearchParams(search).get('category') || undefined;
+    return { kind: 'catalog', categoryId: cat };
+  }
+  if (rest.startsWith('products/')) {
+    const productId = decodeURIComponent(rest.slice('products/'.length));
+    if (productId) return { kind: 'product', productId };
+  }
+  if (rest === 'checkout') return { kind: 'checkout' };
+  if (rest === 'account') return { kind: 'account' };
+  if (rest.startsWith('pages/')) {
+    const cmsSlug = decodeURIComponent(rest.slice('pages/'.length));
+    if (cmsSlug) return { kind: 'cms', slug: cmsSlug };
+  }
+  return { kind: 'home' };
+}
+
 interface StorefrontEngineProps {
   slug: string;
   previewFromAdmin?: boolean;
@@ -91,7 +134,27 @@ export function StorefrontEngine({
   const [data, setData] = useState<StorefrontPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [subPage, setSubPage] = useState<StorefrontSubPage>({ kind: 'home' });
+  const [subPage, setSubPageState] = useState<StorefrontSubPage>(() =>
+    embeddedPreview ? { kind: 'home' } : parseStorefrontSubPage(slug, window.location.pathname, window.location.search),
+  );
+  const setSubPage = (next: StorefrontSubPage) => {
+    setSubPageState(next);
+    if (!embeddedPreview) {
+      const target = subPageToPath(slug, next);
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current !== target) {
+        window.history.pushState(null, '', target);
+      }
+    }
+  };
+  useEffect(() => {
+    if (embeddedPreview) return;
+    const onPopState = () => {
+      setSubPageState(parseStorefrontSubPage(slug, window.location.pathname, window.location.search));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [slug, embeddedPreview]);
   const [cartOpen, setCartOpen] = useState(false);
 
   // Localization & currency
@@ -2119,62 +2182,6 @@ export function StorefrontEngine({
       }
       className={`storevize-storefront-root min-h-screen ${theme.pageBg} ${theme.textPrimary} ${theme.bodyFont} flex flex-col`}
     >
-      {/* Collapsible Storefront Preview Bar (when not embedded in Theme Builder iframe) */}
-      {!embeddedPreview && (
-        <div className="storevize-preview-bar bg-[#1F2A37] text-slate-200 border-b border-slate-800 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() =>
-                setView(previewFromAdmin || user ? { name: 'admin', section: 'themes' } : { name: 'landing' })
-              }
-              className="inline-flex items-center gap-1.5 text-slate-200 hover:text-white font-semibold"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              {previewFromAdmin || user ? 'StoreVize Control Panel' : 'StoreVize'}
-            </button>
-            <span className="text-slate-600">·</span>
-            <span className="text-slate-400">
-              Live Storefront: <strong className="text-white font-medium">{store.name}</strong>
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 overflow-x-auto">
-            <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <label htmlFor="sf-theme-switcher" className="text-slate-400 shrink-0">
-              Preview Theme:
-            </label>
-            <select
-              id="sf-theme-switcher"
-              value={effectiveThemeId}
-              onChange={(e) => setPreviewThemeOverride(e.target.value as ThemeId)}
-              className="bg-[#263343] border border-slate-600/80 rounded px-2 py-1 text-xs text-white"
-            >
-              {ALL_THEMES_ALPHABETICAL.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            <span className="text-slate-600 hidden sm:inline">·</span>
-            <label htmlFor="sf-uilib-switcher" className="text-slate-400 shrink-0">
-              UI Library:
-            </label>
-            <select
-              id="sf-uilib-switcher"
-              value={effectiveUiLibrary}
-              onChange={(e) => setPreviewUiLibOverride(e.target.value as UiLibraryId)}
-              className="bg-[#263343] border border-slate-600/80 rounded px-2 py-1 text-xs text-white"
-            >
-              {UI_LIBRARIES.map((lib) => (
-                <option key={lib.id} value={lib.id}>
-                  {lib.name} ({lib.version})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      )}
-
       {/* Optional Announcement Bar */}
       {effectiveThemeConfig.showAnnouncement && (previewThemeOverride ? theme.announcementText : effectiveThemeConfig.announcementText) && (
         <div
@@ -3367,7 +3374,7 @@ export function StorefrontEngine({
                 Order Tracking & B2B Quotes
               </button>
               <p className={`flex items-center gap-1.5 ${theme.textMuted} pt-2`}>
-                <Globe className="w-3.5 h-3.5" /> Powered by StoreVize (GPL-3.0)
+                <Globe className="w-3.5 h-3.5" /> Powered by StoreVize (MIT)
               </p>
             </div>
           </div>

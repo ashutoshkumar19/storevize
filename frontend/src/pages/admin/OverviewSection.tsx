@@ -2,7 +2,7 @@ import { CheckCircle2, ChevronRight, Download, RefreshCw } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { SectionHeader, StatTile } from '../../components/ui/Primitives';
-import { apiRequest } from '../../lib/api';
+import { apiRequest, getStorefrontLaunchUrl } from '../../lib/api';
 import { formatMoney } from '../../../../shared/commerce-engine';
 import type { Store } from '../../../../shared/types';
 import { type AdminSection, useAppStore } from '../../store/useAppStore';
@@ -163,7 +163,7 @@ export function OverviewSection({ store }: { store: Store }) {
                 type="button"
                 onClick={() =>
                   step.target === 'storefront'
-                    ? setView({ name: 'storefront', slug: store.slug, previewFromAdmin: true })
+                    ? window.open(getStorefrontLaunchUrl(store.slug, store.customDomain), '_blank', 'noopener')
                     : setView({ name: 'admin', section: step.target })
                 }
                 className="p-4 text-left hover:bg-[#F4F8FF] dark:hover:bg-slate-800/50 transition-colors flex flex-col justify-between gap-3 group"

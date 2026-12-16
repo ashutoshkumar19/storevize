@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { setAuthToken } from '../lib/api';
+import { getAppBaseUrl, isStorefrontPort, setAuthToken } from '../lib/api';
+import { parsePathToView, viewToPath } from '../lib/router';
 import { DEFAULT_CURRENCIES, STORAGE_KEYS, UI_DEFAULTS } from '../../../shared/constants';
 import type { CurrencyRate, PlatformRole, Store, StoreRole } from '../../../shared/types';
 
@@ -7,7 +8,7 @@ export type AppView =
   | { name: 'landing' }
   | { name: 'auth'; mode?: 'login' | 'register' | 'reset-confirm'; resetToken?: string }
   | { name: 'onboarding' }
-  | { name: 'admin'; section: AdminSection }
+  | { name: 'admin'; section: AdminSection; storeSlug?: string }
   | { name: 'storefront'; slug: string; previewFromAdmin?: boolean }
   | { name: 'platform' }
   | { name: 'docs'; chapterId?: string; returnToAdminSection?: AdminSection };
@@ -65,7 +66,7 @@ interface AppState {
   cartByStore: Record<string, CartItem[]>;
   wishlistIds: string[];
   toasts: ToastItem[];
-  setView: (view: AppView) => void;
+  setView: (view: AppView, options?: { replace?: boolean }) => void;
   toggleDarkMode: () => void;
   setSession: (token: string, user: SessionUser, stores: Store[], currencies?: CurrencyRate[]) => void;
   clearSession: () => void;
@@ -125,8 +126,8 @@ function writeSessionJson(key: string, value: unknown): void {
   }
 }
 
-export const useAppStore = create<AppState>((set) => ({
-  view: readSessionJson<AppView>(VIEW_SESSION_KEY, { name: 'landing' }),
+export const useAppStore = create<AppState>((set, get) => ({
+  view: parsePathToView(window.location.pathname, window.location.search),
   darkMode: false,
   user: null,
   stores: [],
@@ -136,9 +137,29 @@ export const useAppStore = create<AppState>((set) => ({
   wishlistIds: readLocalJson<string[]>(STORAGE_KEYS.WISHLIST, []),
   toasts: [],
 
-  setView: (view) => {
-    writeSessionJson(VIEW_SESSION_KEY, view);
-    set({ view });
+  setView: (view, options) => {
+    const state = get();
+    let resolvedView = view;
+    if (view.name === 'admin' && !view.storeSlug) {
+      const active = state.stores.find((s) => s.id === state.activeStoreId) || state.stores[0];
+      if (active?.slug) {
+        resolvedView = { ...view, storeSlug: active.slug };
+      }
+    }
+    const targetPath = viewToPath(resolvedView);
+    if (resolvedView.name !== 'storefront' && isStorefrontPort()) {
+      window.location.href = `${getAppBaseUrl()}${targetPath}`;
+      return;
+    }
+    const currentPath = `${window.location.pathname}${window.location.search}`;
+    if (currentPath !== targetPath) {
+      if (options?.replace) {
+        window.history.replaceState(null, '', targetPath);
+      } else {
+        window.history.pushState(null, '', targetPath);
+      }
+    }
+    set({ view: resolvedView });
   },
 
   toggleDarkMode: () =>
@@ -151,15 +172,30 @@ export const useAppStore = create<AppState>((set) => ({
   setSession: (token, user, stores, currencies) => {
     setAuthToken(token);
     set((state) => {
-      const nextStoreId =
-        state.activeStoreId && stores.some((s) => s.id === state.activeStoreId)
+      const slugMatch =
+        state.view.name === 'admin' && state.view.storeSlug
+          ? stores.find((s) => s.slug === (state.view as { storeSlug?: string }).storeSlug)
+          : undefined;
+      const nextStoreId = slugMatch
+        ? slugMatch.id
+        : state.activeStoreId && stores.some((s) => s.id === state.activeStoreId)
           ? state.activeStoreId
           : stores[0]?.id ?? null;
       writeSessionJson(ACTIVE_STORE_SESSION_KEY, nextStoreId);
+      const nextStore = stores.find((s) => s.id === nextStoreId);
+      let nextView = state.view;
+      if (state.view.name === 'admin' && nextStore?.slug && !isStorefrontPort()) {
+        nextView = { ...state.view, storeSlug: nextStore.slug };
+        const targetPath = viewToPath(nextView);
+        if (`${window.location.pathname}${window.location.search}` !== targetPath) {
+          window.history.replaceState(null, '', targetPath);
+        }
+      }
       return {
         user,
         stores,
         activeStoreId: nextStoreId,
+        view: nextView,
         currencies: currencies && currencies.length ? currencies : state.currencies,
       };
     });
@@ -168,7 +204,13 @@ export const useAppStore = create<AppState>((set) => ({
   clearSession: () => {
     setAuthToken(null);
     writeSessionJson(ACTIVE_STORE_SESSION_KEY, null);
-    writeSessionJson(VIEW_SESSION_KEY, { name: 'landing' });
+    if (isStorefrontPort()) {
+      window.location.href = `${getAppBaseUrl()}/`;
+      return;
+    }
+    if (window.location.pathname !== '/') {
+      window.history.pushState(null, '', '/');
+    }
     set({ user: null, stores: [], activeStoreId: null, view: { name: 'landing' } });
   },
 
@@ -187,7 +229,18 @@ export const useAppStore = create<AppState>((set) => ({
 
   setActiveStoreId: (storeId) => {
     writeSessionJson(ACTIVE_STORE_SESSION_KEY, storeId);
-    set({ activeStoreId: storeId });
+    set((state) => {
+      const store = state.stores.find((s) => s.id === storeId);
+      if (state.view.name === 'admin' && store?.slug && !isStorefrontPort()) {
+        const nextView: AppView = { ...state.view, storeSlug: store.slug };
+        const targetPath = viewToPath(nextView);
+        if (`${window.location.pathname}${window.location.search}` !== targetPath) {
+          window.history.pushState(null, '', targetPath);
+        }
+        return { activeStoreId: storeId, view: nextView };
+      }
+      return { activeStoreId: storeId };
+    });
   },
 
   setCurrencies: (currencies) => set({ currencies }),
