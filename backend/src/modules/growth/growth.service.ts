@@ -159,6 +159,29 @@ export class GrowthService {
       if (body.headerShowLocale !== undefined) existing.headerShowLocale = Boolean(body.headerShowLocale);
       if (body.footerStyle !== undefined) existing.footerStyle = body.footerStyle;
       if (body.footerText !== undefined) existing.footerText = String(body.footerText).slice(0, 300);
+      if (body.announcementBgColor !== undefined) existing.announcementBgColor = body.announcementBgColor || undefined;
+      if (body.announcementTextColor !== undefined) existing.announcementTextColor = body.announcementTextColor || undefined;
+      if (body.headerBgColor !== undefined) existing.headerBgColor = body.headerBgColor || undefined;
+      if (body.headerTextColor !== undefined) existing.headerTextColor = body.headerTextColor || undefined;
+      if (body.footerBgColor !== undefined) existing.footerBgColor = body.footerBgColor || undefined;
+      if (body.footerTextColor !== undefined) existing.footerTextColor = body.footerTextColor || undefined;
+      if (body.fontSizeScale !== undefined) existing.fontSizeScale = body.fontSizeScale;
+      if (body.headingSizeScale !== undefined) existing.headingSizeScale = body.headingSizeScale;
+      if (body.logoText !== undefined) existing.logoText = String(body.logoText).slice(0, 120) || undefined;
+      const sanitizeNavLinks = (links: NonNullable<UpdateThemeDto['headerLinks']>) =>
+        links.slice(0, 24).map((lnk, i) => ({
+          id: String(lnk.id || `lnk_${i + 1}`).slice(0, 64),
+          label: String(lnk.label || 'Link').slice(0, 80),
+          target: String(lnk.target || 'home').replace(/^javascript:/i, '#').slice(0, 300),
+          visible: lnk.visible !== false,
+          ...(lnk.column ? { column: lnk.column } : {}),
+        }));
+      if (Array.isArray(body.headerLinks)) {
+        existing.headerLinks = sanitizeNavLinks(body.headerLinks);
+      }
+      if (Array.isArray(body.footerLinks)) {
+        existing.footerLinks = sanitizeNavLinks(body.footerLinks);
+      }
       if (Array.isArray(body.sections)) {
         existing.sections = body.sections.map((sec) => ({
           ...sec,

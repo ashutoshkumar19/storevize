@@ -1,4 +1,7 @@
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowUp,
   Check,
@@ -11,23 +14,30 @@ import {
   Globe,
   GripVertical,
   History,
+  Image,
   Maximize2,
   Minimize2,
   Monitor,
+  MousePointerClick,
   Plus,
+  Redo2,
   Save,
   Search,
   Smartphone,
+  Sparkles,
   Tablet,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SectionHeader } from '../../components/ui/Primitives';
 import { apiRequest, getStorefrontLaunchUrl, uploadStoreImage } from '../../lib/api';
 import { THEME_HERO_LAYOUTS, THEME_INDUSTRY_GROUPS } from '../../../../shared/theme-catalog';
-import type { PageSection, PageSectionType, Store, ThemeConfig, ThemeId, UiLibraryId } from '../../../../shared/types';
+import { getContrastRatio, getContrastTextColor } from '../../../../shared/theme-utils';
+import type { PageSection, PageSectionType, Product, Store, StorefrontNavLink, ThemeConfig, ThemeId, UiLibraryId } from '../../../../shared/types';
 import { useAppStore } from '../../store/useAppStore';
-import { StorefrontEngine } from '../storefront/StorefrontEngine';
+import { StorefrontEngine, type VisualEditSelection } from '../storefront/StorefrontEngine';
 import { ALL_THEMES_ALPHABETICAL, UI_LIBRARIES, UI_LIBRARY_MAP } from '../storefront/theme-definitions';
 
 const SECTION_TEMPLATES: { type: PageSectionType; label: string; defaultTitle: string; defaultSubtitle: string }[] = [
@@ -77,16 +87,81 @@ const SECTION_TEMPLATES: { type: PageSectionType; label: string; defaultTitle: s
 
 export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; onStoreUpdated: (s: Store) => void }) {
   const { setView, pushToast } = useAppStore();
-  const [config, setConfig] = useState<ThemeConfig | null>(null);
+  const [config, setRawConfig] = useState<ThemeConfig | null>(null);
+  const [undoStack, setUndoStack] = useState<ThemeConfig[]>([]);
+  const [redoStack, setRedoStack] = useState<ThemeConfig[]>([]);
+  const [publishedConfig, setPublishedConfig] = useState<ThemeConfig | null>(null);
   const [publishedThemeId, setPublishedThemeId] = useState<ThemeId | null>(null);
+  const [newFooterCol, setNewFooterCol] = useState<'shop' | 'company' | 'support'>('shop');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [switchingTheme, setSwitchingTheme] = useState<ThemeId | null>(null);
   const [activeTab, setActiveTab] = useState<'themes' | 'uilib' | 'builder' | 'tokens'>('themes');
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [previewSubPage, setPreviewSubPage] = useState<'home' | 'catalog' | 'product' | 'account'>('home');
   const [showPreview, setShowPreview] = useState(true);
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  const [visualEditMode, setVisualEditMode] = useState(false);
+  const [selectedElement, setSelectedElement] = useState<VisualEditSelection | null>({ kind: 'header' });
+  const [mediaPickerTarget, setMediaPickerTarget] = useState<{ kind: 'section'; id: string } | { kind: 'logo' } | null>(null);
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
+  const [loadingMedia, setLoadingMedia] = useState(false);
+
+  const setConfig = useCallback((updater: ThemeConfig | null | ((prev: ThemeConfig | null) => ThemeConfig | null)) => {
+    setRawConfig((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (prev && next && prev !== next) {
+        setUndoStack((s) => [...s.slice(-39), structuredClone(prev)]);
+        setRedoStack([]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0 || !config) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [...r, structuredClone(config)]);
+    setRawConfig(prev);
+  }, [undoStack, config]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0 || !config) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((s) => [...s, structuredClone(config)]);
+    setRawConfig(next);
+  }, [redoStack, config]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return;
+      e.preventDefault();
+      if (e.shiftKey) handleRedo();
+      else handleUndo();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  const openMediaPicker = async (target: { kind: 'section'; id: string } | { kind: 'logo' }) => {
+    setMediaPickerTarget(target);
+    if (catalogProducts.length === 0) {
+      setLoadingMedia(true);
+      try {
+        const res = await apiRequest<{ products: Product[] }>(`/stores/${store.id}/catalog/products`);
+        setCatalogProducts(res.products || []);
+      } catch {
+        // Ignore if catalog fetch fails; upload still works
+      } finally {
+        setLoadingMedia(false);
+      }
+    }
+  };
   const [themeSearch, setThemeSearch] = useState('');
   const [industryFilter, setIndustryFilter] = useState<string>('All');
   const [modeFilter, setModeFilter] = useState<'all' | 'light' | 'dark'>('all');
@@ -100,7 +175,10 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
     setLoading(true);
     try {
       const res = await apiRequest<{ themeConfig: ThemeConfig }>(`/stores/${store.id}/growth/theme`);
-      setConfig(res.themeConfig);
+      setRawConfig(res.themeConfig);
+      setUndoStack([]);
+      setRedoStack([]);
+      setPublishedConfig(structuredClone(res.themeConfig));
       setPublishedThemeId(res.themeConfig.themeId);
       setSelectedSectionId(res.themeConfig.sections[0]?.id ?? null);
     } catch (err) {
@@ -159,15 +237,44 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
           uiLibrary: config.uiLibrary ?? 'native',
           primaryColor: config.primaryColor,
           accentColor: config.accentColor,
+          backgroundColor: config.backgroundColor,
+          surfaceColor: config.surfaceColor,
+          textColor: config.textColor,
+          announcementBgColor: config.announcementBgColor,
+          announcementTextColor: config.announcementTextColor,
+          headerBgColor: config.headerBgColor,
+          headerTextColor: config.headerTextColor,
+          footerBgColor: config.footerBgColor,
+          footerTextColor: config.footerTextColor,
           buttonRadius: config.buttonRadius,
           cardStyle: config.cardStyle,
           headerStyle: config.headerStyle,
           showAnnouncement: config.showAnnouncement,
           announcementText: config.announcementText,
+          headingFont: config.headingFont,
+          bodyFont: config.bodyFont,
+          fontSizeScale: config.fontSizeScale,
+          headingSizeScale: config.headingSizeScale,
+          containerWidth: config.containerWidth,
+          gridColumns: config.gridColumns,
+          sectionSpacing: config.sectionSpacing,
+          heroLayoutOverride: config.heroLayoutOverride,
+          logoText: config.logoText,
+          logoImageUrl: config.logoImageUrl,
+          faviconUrl: config.faviconUrl,
+          headerSticky: config.headerSticky,
+          headerShowSearch: config.headerShowSearch,
+          headerShowCurrency: config.headerShowCurrency,
+          headerShowLocale: config.headerShowLocale,
+          headerLinks: config.headerLinks,
+          footerStyle: config.footerStyle,
+          footerText: config.footerText,
+          footerLinks: config.footerLinks,
           sections: config.sections,
         }),
       });
       setConfig(res.themeConfig);
+      setPublishedConfig(structuredClone(res.themeConfig));
       setPublishedThemeId(res.themeConfig.themeId);
       onStoreUpdated({ ...store, activeThemeId: res.themeConfig.themeId });
       pushToast('success', 'Storefront layout, UI component library & design tokens published.');
@@ -185,6 +292,8 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
         body: JSON.stringify({ index: 0 }),
       });
       setConfig(res.themeConfig);
+      setPublishedConfig(structuredClone(res.themeConfig));
+      setPublishedThemeId(res.themeConfig.themeId);
       onStoreUpdated({ ...store, activeThemeId: res.themeConfig.themeId });
       pushToast('success', 'Restored previous storefront snapshot.');
     } catch (err) {
@@ -956,7 +1065,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                     <div>
                       <label className="text-[11px] text-[#5C6B7A] dark:text-slate-400 block mb-1">Grid Columns</label>
                       <select
-                        value={selectedSection.columns || 3}
+                        value={selectedSection.columns || config.gridColumns || 3}
                         onChange={(e) => updateSelectedSection({ columns: Number(e.target.value) as 2 | 3 | 4 })}
                         className="w-full px-2.5 py-1.5 text-xs rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 text-[#1C2532] dark:text-slate-100"
                       >
@@ -1112,7 +1221,27 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                 </div>
               </div>
               <div>
-                <label className="text-xs text-[#5C6B7A] dark:text-slate-400 block mb-1">Text Color</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs text-[#5C6B7A] dark:text-slate-400">Text Color</label>
+                  {(() => {
+                    const ratio = getContrastRatio(config.backgroundColor, config.textColor);
+                    const pass = ratio >= 4.5;
+                    return (
+                      <span className={`inline-flex items-center gap-1 text-[10px] font-mono-tabular px-1.5 py-0.5 rounded ${pass ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'}`}>
+                        {pass ? `AA ${ratio.toFixed(1)}:1` : `Low ${ratio.toFixed(1)}:1`}
+                        {!pass && (
+                          <button
+                            type="button"
+                            onClick={() => setConfig({ ...config, textColor: getContrastTextColor(config.backgroundColor) })}
+                            className="underline font-semibold ml-0.5"
+                          >
+                            Fix
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })()}
+                </div>
                 <div className="flex items-center gap-1.5">
                   <input
                     type="color"
@@ -1376,127 +1505,1104 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
       )}
 
       {/* LIVE RESPONSIVE PREVIEW STAGE */}
-      {showPreview && !previewFullscreen && (
-        <div className="rounded-lg border border-[#DCE3EC] dark:border-slate-800 bg-[#F4F6F9] dark:bg-slate-950 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C6B7A] dark:text-slate-400 mb-3">
-            <span>
-              Live Interactive Storefront Preview · <strong className="text-[#1C2532] dark:text-slate-200">{config.themeId}</strong> · UI Kit:{' '}
-              <strong className="text-[#1875F0]">{UI_LIBRARY_MAP[config.uiLibrary ?? 'native'].name}</strong> ({viewport})
-            </span>
-            <div className="flex items-center gap-3">
-              <span>Edits reflect immediately before publishing</span>
-              <button
-                type="button"
-                onClick={() => setPreviewFullscreen(true)}
-                title="Expand Live Preview to Full Screen"
-                aria-label="Expand Live Preview to Full Screen"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 hover:bg-[#E2E8F0] dark:hover:bg-slate-800 font-semibold transition-colors"
-              >
-                <Maximize2 className="w-3.5 h-3.5" /> Full Screen
-              </button>
-            </div>
-          </div>
-          <div
-            className={`mx-auto border border-[#CBD5E1] dark:border-slate-800 rounded-lg overflow-hidden shadow-lg bg-white transition-all duration-300 ${
-              viewport === 'mobile' ? 'max-w-[390px]' : viewport === 'tablet' ? 'max-w-[768px]' : 'w-full'
-            }`}
-          >
-            <div className="max-h-[680px] overflow-y-auto">
-              <StorefrontEngine slug={store.slug} embeddedPreview overrideThemeConfig={config} />
-            </div>
-          </div>
-        </div>
-      )}
+      {(() => {
+        const reorderArray = <T,>(arr: T[], fromIdx: number, toIdx: number): T[] => {
+          const next = [...arr];
+          const [moved] = next.splice(fromIdx, 1);
+          next.splice(toIdx, 0, moved);
+          return next;
+        };
+        const getHeaderLinks = (): StorefrontNavLink[] =>
+          config.headerLinks && config.headerLinks.length > 0
+            ? config.headerLinks
+            : [
+                { id: 'hdr_shop', label: 'Shop', target: 'catalog', visible: true },
+                { id: 'hdr_account', label: 'Account', target: 'account', visible: true },
+              ];
+        const getFooterLinks = (): StorefrontNavLink[] =>
+          config.footerLinks && config.footerLinks.length > 0
+            ? config.footerLinks
+            : [
+                { id: 'ftr_shop', label: 'All Products', target: 'catalog', visible: true, column: 'shop' },
+                { id: 'ftr_account', label: 'Order Tracking & B2B Quotes', target: 'account', visible: true, column: 'support' },
+              ];
+        const patchDraft = (patch: Partial<ThemeConfig>) => setConfig((prev) => (prev ? { ...prev, ...patch } : prev));
+        const patchSection = (sectionId: string, patch: Partial<PageSection>) =>
+          setConfig((prev) =>
+            prev ? { ...prev, sections: prev.sections.map((s) => (s.id === sectionId ? { ...s, ...patch } : s)) } : prev,
+          );
+        const reorderSections = (fromIdx: number, toIdx: number) =>
+          setConfig((prev) => (prev ? { ...prev, sections: reorderArray(prev.sections, fromIdx, toIdx) } : prev));
+        const insertSectionAt = (atIndex: number, type: PageSectionType) => {
+          const tmpl = SECTION_TEMPLATES.find((t) => t.type === type);
+          const newSec: PageSection = {
+            id: `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            type,
+            visible: true,
+            title: tmpl?.defaultTitle || 'Storefront Notice',
+            subtitle: tmpl?.defaultSubtitle || 'Update this copy in the visual inspector.',
+          };
+          setConfig((prev) => {
+            if (!prev) return prev;
+            const next = [...prev.sections];
+            next.splice(atIndex, 0, newSec);
+            return { ...prev, sections: next };
+          });
+          setSelectedElement({ kind: 'section', id: newSec.id });
+        };
+        const duplicateSection = (sectionId: string) => {
+          const copyId = `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+          setConfig((prev) => {
+            if (!prev) return prev;
+            const idx = prev.sections.findIndex((s) => s.id === sectionId);
+            if (idx === -1) return prev;
+            const cloned: PageSection = { ...structuredClone(prev.sections[idx]), id: copyId, title: `${prev.sections[idx].title} (Copy)` };
+            const next = [...prev.sections];
+            next.splice(idx + 1, 0, cloned);
+            return { ...prev, sections: next };
+          });
+          setSelectedElement({ kind: 'section', id: copyId });
+        };
+        const deleteSectionById = (sectionId: string) => {
+          setConfig((prev) => {
+            if (!prev || prev.sections.length <= 1) return prev;
+            return { ...prev, sections: prev.sections.filter((s) => s.id !== sectionId) };
+          });
+          setSelectedElement({ kind: 'header' });
+        };
+        const reorderHeaderLinks = (fromIdx: number, toIdx: number) =>
+          setConfig((prev) => (prev ? { ...prev, headerLinks: reorderArray(getHeaderLinks(), fromIdx, toIdx) } : prev));
+        const reorderFooterLinks = (fromIdx: number, toIdx: number) =>
+          setConfig((prev) => (prev ? { ...prev, footerLinks: reorderArray(getFooterLinks(), fromIdx, toIdx) } : prev));
 
-      {/* FULL-SCREEN LIVE PREVIEW WITH TOP THEME SWITCHER BAR & EXIT BUTTON */}
-      {showPreview && previewFullscreen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[#0F172A]">
-          <div className="bg-[#1F2A37] text-slate-200 border-b border-slate-700 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-semibold text-white">
-                Live Preview: {store.name}
-              </span>
-              <div className="inline-flex rounded-md border border-slate-600 bg-[#263343] p-0.5">
-                {(
-                  [
-                    ['desktop', Monitor, 'Desktop'],
-                    ['tablet', Tablet, 'Tablet'],
-                    ['mobile', Smartphone, 'Mobile'],
-                  ] as const
-                ).map(([vp, Icon, label]) => (
+        const resetSelectedElement = () => {
+          if (!publishedConfig) return;
+          const sel = selectedElement || { kind: 'header' as const };
+          if (sel.kind === 'announcement') {
+            patchDraft({
+              showAnnouncement: publishedConfig.showAnnouncement,
+              announcementText: publishedConfig.announcementText,
+              announcementBgColor: publishedConfig.announcementBgColor,
+              announcementTextColor: publishedConfig.announcementTextColor,
+            });
+          } else if (sel.kind === 'header' || sel.kind === 'headerLink') {
+            patchDraft({
+              logoText: publishedConfig.logoText,
+              logoImageUrl: publishedConfig.logoImageUrl,
+              headerStyle: publishedConfig.headerStyle,
+              headerSticky: publishedConfig.headerSticky,
+              headerShowSearch: publishedConfig.headerShowSearch,
+              headerShowCurrency: publishedConfig.headerShowCurrency,
+              headerShowLocale: publishedConfig.headerShowLocale,
+              headerBgColor: publishedConfig.headerBgColor,
+              headerTextColor: publishedConfig.headerTextColor,
+              headerLinks: publishedConfig.headerLinks ? structuredClone(publishedConfig.headerLinks) : undefined,
+            });
+          } else if (sel.kind === 'footer' || sel.kind === 'footerLink') {
+            patchDraft({
+              footerStyle: publishedConfig.footerStyle,
+              footerText: publishedConfig.footerText,
+              footerBgColor: publishedConfig.footerBgColor,
+              footerTextColor: publishedConfig.footerTextColor,
+              footerLinks: publishedConfig.footerLinks ? structuredClone(publishedConfig.footerLinks) : undefined,
+            });
+          } else if (sel.kind === 'section') {
+            const origSec = publishedConfig.sections.find((s) => s.id === sel.id);
+            if (origSec) {
+              patchSection(sel.id, structuredClone(origSec));
+            }
+          }
+          pushToast('info', 'Reverted selected element to last published state.');
+        };
+
+        const renderInspectorPanel = () => {
+          const sel = selectedElement || { kind: 'header' as const };
+          const hdrLinks = getHeaderLinks();
+          const ftrLinks = getFooterLinks();
+          const activeSec = sel.kind === 'section' ? config.sections.find((s) => s.id === sel.id) : null;
+          const activeHdrLink = sel.kind === 'headerLink' ? hdrLinks.find((l) => l.id === sel.id) : null;
+          const activeFtrLink = sel.kind === 'footerLink' ? ftrLinks.find((l) => l.id === sel.id) : null;
+
+          return (
+            <aside className="w-full lg:w-[350px] shrink-0 rounded-lg border border-[#DCE3EC] dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-4 max-h-[680px] overflow-y-auto text-xs">
+              <div className="flex items-start justify-between gap-2 border-b border-[#DCE3EC] dark:border-slate-800 pb-2.5">
+                <div>
+                  <p className="font-bold text-[#1C2532] dark:text-white text-sm">Visual Element Inspector</p>
+                  <p className="text-[11px] text-[#5C6B7A] dark:text-slate-400">
+                    Click any element or drag sections &amp; links in preview
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
-                    key={vp}
                     type="button"
-                    onClick={() => setViewport(vp)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs transition ${
-                      viewport === vp ? 'bg-[#1875F0] text-white' : 'text-slate-300 hover:text-white'
+                    disabled={!publishedConfig}
+                    onClick={resetSelectedElement}
+                    title="Reset selected element to last published state"
+                    className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 text-[#5C6B7A] dark:text-slate-300 hover:bg-[#F4F6F9] dark:hover:bg-slate-800 font-semibold disabled:opacity-40"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveTheme()}
+                    className="px-2.5 py-1 rounded bg-[#1875F0] hover:bg-[#1261C9] text-white font-semibold disabled:opacity-50"
+                  >
+                    {saving ? 'Saving…' : 'Save'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {(['announcement', 'header', 'footer'] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setSelectedElement({ kind: k })}
+                    className={`px-2.5 py-1 rounded capitalize font-semibold border ${
+                      sel.kind === k
+                        ? 'bg-[#1875F0] text-white border-[#1875F0]'
+                        : 'bg-[#F8FAFC] dark:bg-slate-800 text-[#5C6B7A] dark:text-slate-300 border-[#DCE3EC] dark:border-slate-700'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" /> {label}
+                    {k}
                   </button>
                 ))}
               </div>
-              <label htmlFor="fs-theme-select" className="text-slate-400">
-                Theme:
-              </label>
-              <select
-                id="fs-theme-select"
-                value={config.themeId}
-                onChange={(e) => handleSwitchTheme(e.target.value as ThemeId)}
-                className="bg-[#263343] border border-slate-600 rounded px-2 py-1 text-xs text-white"
-              >
-                {ALL_THEMES_ALPHABETICAL.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-              <label htmlFor="fs-uilib-select" className="text-slate-400">
-                UI Kit:
-              </label>
-              <select
-                id="fs-uilib-select"
-                value={config.uiLibrary ?? 'native'}
-                onChange={(e) => handleSelectUiLibrary(e.target.value as UiLibraryId)}
-                className="bg-[#263343] border border-slate-600 rounded px-2 py-1 text-xs text-white"
-              >
-                {UI_LIBRARIES.map((lib) => (
-                  <option key={lib.id} value={lib.id}>
-                    {lib.name} ({lib.version})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex items-center gap-2 ml-auto">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSaveTheme()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1875F0] hover:bg-[#1261C9] text-white font-semibold disabled:opacity-50"
-              >
-                <Save className="w-3.5 h-3.5" /> {saving ? 'Publishing…' : 'Publish Changes'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewFullscreen(false)}
-                aria-label="Exit Full Screen"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-500 bg-slate-800 hover:bg-slate-700 text-white font-semibold"
-              >
-                <Minimize2 className="w-3.5 h-3.5" /> Exit Full Screen
-              </button>
-            </div>
-          </div>
-          <div className="flex-1 overflow-y-auto bg-[#0F172A] p-4">
-            <div
-              className={`mx-auto border border-slate-700 rounded-lg overflow-hidden shadow-2xl bg-white transition-all duration-300 ${
-                viewport === 'mobile' ? 'max-w-[390px]' : viewport === 'tablet' ? 'max-w-[768px]' : 'w-full'
-              }`}
-            >
-              <StorefrontEngine slug={store.slug} embeddedPreview overrideThemeConfig={config} />
-            </div>
-          </div>
-        </div>
-      )}
+
+              {sel.kind === 'announcement' && (
+                <div className="space-y-3">
+                  <label className="flex items-center gap-2 font-medium text-[#1C2532] dark:text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={config.showAnnouncement}
+                      onChange={(e) => patchDraft({ showAnnouncement: e.target.checked })}
+                      className="accent-[#1875F0]"
+                    />
+                    Show Announcement Bar
+                  </label>
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Announcement Text</label>
+                    <input
+                      value={config.announcementText}
+                      onChange={(e) => patchDraft({ announcementText: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Background</label>
+                      <input
+                        type="color"
+                        value={config.announcementBgColor || config.primaryColor}
+                        onChange={(e) => patchDraft({ announcementBgColor: e.target.value })}
+                        className="w-full h-8 rounded cursor-pointer border border-[#CBD5E1]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Text Color</label>
+                      <input
+                        type="color"
+                        value={config.announcementTextColor || '#ffffff'}
+                        onChange={(e) => patchDraft({ announcementTextColor: e.target.value })}
+                        className="w-full h-8 rounded cursor-pointer border border-[#CBD5E1]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {(sel.kind === 'header' || sel.kind === 'headerLink') && (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Header Brand Text</label>
+                    <input
+                      value={config.logoText ?? store.name}
+                      onChange={(e) => patchDraft({ logoText: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Header Style</label>
+                      <select
+                        value={config.headerStyle}
+                        onChange={(e) => patchDraft({ headerStyle: e.target.value as ThemeConfig['headerStyle'] })}
+                        className="w-full px-2 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="split">Split</option>
+                        <option value="centered">Centered</option>
+                        <option value="compact">Compact</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Header Bg / Text</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="color"
+                          value={config.headerBgColor || config.backgroundColor || '#ffffff'}
+                          onChange={(e) => patchDraft({ headerBgColor: e.target.value })}
+                          className="w-1/2 h-8 rounded cursor-pointer border border-[#CBD5E1]"
+                        />
+                        <input
+                          type="color"
+                          value={config.headerTextColor || config.textColor || '#0f172a'}
+                          onChange={(e) => patchDraft({ headerTextColor: e.target.value })}
+                          className="w-1/2 h-8 rounded cursor-pointer border border-[#CBD5E1]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={config.headerSticky !== false} onChange={(e) => patchDraft({ headerSticky: e.target.checked })} className="accent-[#1875F0]" />
+                      Sticky
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={config.headerShowSearch !== false} onChange={(e) => patchDraft({ headerShowSearch: e.target.checked })} className="accent-[#1875F0]" />
+                      Search
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={config.headerShowCurrency !== false} onChange={(e) => patchDraft({ headerShowCurrency: e.target.checked })} className="accent-[#1875F0]" />
+                      Currency
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={config.headerShowLocale !== false} onChange={(e) => patchDraft({ headerShowLocale: e.target.checked })} className="accent-[#1875F0]" />
+                      Locale
+                    </label>
+                  </div>
+
+                  {activeHdrLink && (
+                    <div className="p-2.5 rounded border border-[#1875F0]/40 bg-[#F4F8FF] dark:bg-blue-950/20 space-y-2">
+                      <p className="font-semibold text-[#1875F0]">Selected Header Link</p>
+                      <input
+                        value={activeHdrLink.label}
+                        onChange={(e) =>
+                          patchDraft({ headerLinks: hdrLinks.map((l) => (l.id === activeHdrLink.id ? { ...l, label: e.target.value } : l)) })
+                        }
+                        placeholder="Label"
+                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                      <input
+                        value={activeHdrLink.target}
+                        onChange={(e) =>
+                          patchDraft({ headerLinks: hdrLinks.map((l) => (l.id === activeHdrLink.id ? { ...l, target: e.target.value } : l)) })
+                        }
+                        placeholder="catalog | account | home | cms:about | https://..."
+                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                      />
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-[#DCE3EC] dark:border-slate-800 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-[#1C2532] dark:text-slate-200">Header Links (Drag or Reorder)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchDraft({
+                            headerLinks: [...hdrLinks, { id: `hdr_${Date.now()}`, label: 'New Link', target: 'catalog', visible: true }],
+                          })
+                        }
+                        className="text-[#1875F0] font-semibold hover:underline"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    {hdrLinks.map((lnk, i) => (
+                      <div key={lnk.id} className="flex items-center gap-1.5 bg-[#F8FAFC] dark:bg-slate-950 p-1.5 rounded border border-[#DCE3EC] dark:border-slate-800">
+                        <button type="button" onClick={() => setSelectedElement({ kind: 'headerLink', id: lnk.id })} className="flex-1 text-left truncate font-medium">
+                          {lnk.label}
+                        </button>
+                        <button type="button" disabled={i === 0} onClick={() => reorderHeaderLinks(i, i - 1)} className="px-1 disabled:opacity-30">↑</button>
+                        <button type="button" disabled={i === hdrLinks.length - 1} onClick={() => reorderHeaderLinks(i, i + 1)} className="px-1 disabled:opacity-30">↓</button>
+                        <button
+                          type="button"
+                          onClick={() => patchDraft({ headerLinks: hdrLinks.map((l) => (l.id === lnk.id ? { ...l, visible: !l.visible } : l)) })}
+                          className="px-1 text-[#5C6B7A]"
+                        >
+                          {lnk.visible ? '👁' : '🚫'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => patchDraft({ headerLinks: hdrLinks.filter((l) => l.id !== lnk.id) })}
+                          className="px-1 text-rose-500"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeSec && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#1875F0] uppercase">{activeSec.type} Section</span>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={activeSec.visible} onChange={(e) => patchSection(activeSec.id, { visible: e.target.checked })} className="accent-[#1875F0]" />
+                      Visible
+                    </label>
+                  </div>
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Title</label>
+                    <input
+                      value={activeSec.title}
+                      onChange={(e) => patchSection(activeSec.id, { title: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Subtitle</label>
+                    <textarea
+                      rows={2}
+                      value={activeSec.subtitle}
+                      onChange={(e) => patchSection(activeSec.id, { subtitle: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">CTA Label</label>
+                      <input
+                        value={activeSec.ctaLabel || ''}
+                        onChange={(e) => patchSection(activeSec.id, { ctaLabel: e.target.value })}
+                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">CTA Target</label>
+                      <input
+                        value={activeSec.ctaTarget || ''}
+                        onChange={(e) => patchSection(activeSec.id, { ctaTarget: e.target.value })}
+                        placeholder="catalog | account | #id"
+                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Badge Text</label>
+                      <input
+                        value={activeSec.badgeText || ''}
+                        onChange={(e) => patchSection(activeSec.id, { badgeText: e.target.value })}
+                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Alignment</label>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['left', AlignLeft, 'Left'],
+                            ['center', AlignCenter, 'Center'],
+                            ['right', AlignRight, 'Right'],
+                          ] as const
+                        ).map(([al, Icon, lbl]) => (
+                          <button
+                            key={al}
+                            type="button"
+                            onClick={() => patchSection(activeSec.id, { alignment: al })}
+                            title={`Align ${lbl}`}
+                            className={`py-1 rounded border flex items-center justify-center ${
+                              (activeSec.alignment || 'left') === al
+                                ? 'bg-[#1875F0] text-white border-[#1875F0]'
+                                : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 text-[#5C6B7A] dark:text-slate-300'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Body / Rich Copy</label>
+                    <textarea
+                      rows={2}
+                      value={activeSec.body || ''}
+                      onChange={(e) => patchSection(activeSec.id, { body: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-[#5C6B7A] dark:text-slate-400">Image URL</label>
+                        <button
+                          type="button"
+                          onClick={() => void openMediaPicker({ kind: 'section', id: activeSec.id })}
+                          className="inline-flex items-center gap-1 text-[10px] text-[#1875F0] hover:underline font-medium"
+                        >
+                          <Image className="w-3 h-3" /> Pick
+                        </button>
+                      </div>
+                      <input
+                        value={activeSec.imageUrl || ''}
+                        onChange={(e) => patchSection(activeSec.id, { imageUrl: e.target.value })}
+                        placeholder="https://..."
+                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Grid Columns</label>
+                      <div className="grid grid-cols-3 gap-1">
+                        {([2, 3, 4] as const).map((cols) => (
+                          <button
+                            key={cols}
+                            type="button"
+                            onClick={() => patchSection(activeSec.id, { columns: cols })}
+                            className={`py-1 rounded border font-mono-tabular text-[11px] font-semibold ${
+                              (activeSec.columns || config.gridColumns || 3) === cols
+                                ? 'bg-[#1875F0] text-white border-[#1875F0]'
+                                : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 text-[#5C6B7A] dark:text-slate-300'
+                            }`}
+                          >
+                            {cols} Col
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  {(() => {
+                    const secBg = activeSec.backgroundColor || config.backgroundColor || '#ffffff';
+                    const secFg = activeSec.textColor || config.textColor || '#0f172a';
+                    const ratio = getContrastRatio(secBg, secFg);
+                    if (ratio >= 4.5) return null;
+                    return (
+                      <div className="flex items-center justify-between px-2 py-1.5 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-700 dark:text-amber-300">
+                        <span>Low contrast ({ratio.toFixed(1)}:1)</span>
+                        <button
+                          type="button"
+                          onClick={() => patchSection(activeSec.id, { textColor: getContrastTextColor(secBg) })}
+                          className="inline-flex items-center gap-1 font-semibold underline"
+                        >
+                          <Sparkles className="w-3 h-3" /> Auto-fix text
+                        </button>
+                      </div>
+                    );
+                  })()}
+                  {activeSec.type === 'testimonials' && (
+                    <div className="pt-2 border-t border-[#DCE3EC] dark:border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-[#1C2532] dark:text-slate-200">Testimonial Cards</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cur = activeSec.items || [];
+                            patchSection(activeSec.id, {
+                              items: [...cur, { title: 'Verified Buyer', quote: 'Exceptional craft and fast delivery.', author: 'Alex Rivera', role: 'Design Studio' }],
+                            });
+                          }}
+                          className="text-[#1875F0] hover:underline font-medium"
+                        >
+                          + Add Card
+                        </button>
+                      </div>
+                      {(activeSec.items || []).map((item, idx) => (
+                        <div key={idx} className="p-2 rounded border border-[#DCE3EC] dark:border-slate-700 space-y-1.5 bg-[#F8FAFC] dark:bg-slate-950">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-semibold text-[#5C6B7A]">Card #{idx + 1}</span>
+                            <button
+                              type="button"
+                              onClick={() => patchSection(activeSec.id, { items: (activeSec.items || []).filter((_, i) => i !== idx) })}
+                              className="text-rose-500 hover:underline text-[10px]"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={item.quote || ''}
+                            placeholder="Quote..."
+                            onChange={(e) => {
+                              const next = [...(activeSec.items || [])];
+                              next[idx] = { ...next[idx], quote: e.target.value };
+                              patchSection(activeSec.id, { items: next });
+                            }}
+                            className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                          />
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              value={item.author || ''}
+                              placeholder="Author"
+                              onChange={(e) => {
+                                const next = [...(activeSec.items || [])];
+                                next[idx] = { ...next[idx], author: e.target.value };
+                                patchSection(activeSec.id, { items: next });
+                              }}
+                              className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                            />
+                            <input
+                              value={item.role || ''}
+                              placeholder="Role / Company"
+                              onChange={(e) => {
+                                const next = [...(activeSec.items || [])];
+                                next[idx] = { ...next[idx], role: e.target.value };
+                                patchSection(activeSec.id, { items: next });
+                              }}
+                              className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Padding</label>
+                      <select
+                        value={activeSec.paddingY || 'md'}
+                        onChange={(e) => patchSection(activeSec.id, { paddingY: e.target.value as PageSection['paddingY'] })}
+                        className="w-full px-1.5 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="none">None</option>
+                        <option value="sm">Small</option>
+                        <option value="md">Medium</option>
+                        <option value="lg">Large</option>
+                        <option value="xl">XL</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Bg Color</label>
+                      <input
+                        type="color"
+                        value={activeSec.backgroundColor || config.backgroundColor || '#ffffff'}
+                        onChange={(e) => patchSection(activeSec.id, { backgroundColor: e.target.value })}
+                        className="w-full h-7 rounded cursor-pointer border border-[#CBD5E1]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Text</label>
+                      <input
+                        type="color"
+                        value={activeSec.textColor || config.textColor || '#0f172a'}
+                        onChange={(e) => patchSection(activeSec.id, { textColor: e.target.value })}
+                        className="w-full h-7 rounded cursor-pointer border border-[#CBD5E1]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {(sel.kind === 'footer' || sel.kind === 'footerLink') && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Footer Style</label>
+                      <select
+                        value={config.footerStyle || 'columns'}
+                        onChange={(e) => patchDraft({ footerStyle: e.target.value as ThemeConfig['footerStyle'] })}
+                        className="w-full px-2 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="columns">Multi-Column</option>
+                        <option value="editorial">Editorial</option>
+                        <option value="minimal">Minimal</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Footer Bg / Text</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="color"
+                          value={config.footerBgColor || config.backgroundColor || '#ffffff'}
+                          onChange={(e) => patchDraft({ footerBgColor: e.target.value })}
+                          className="w-1/2 h-8 rounded cursor-pointer border border-[#CBD5E1]"
+                        />
+                        <input
+                          type="color"
+                          value={config.footerTextColor || config.textColor || '#0f172a'}
+                          onChange={(e) => patchDraft({ footerTextColor: e.target.value })}
+                          className="w-1/2 h-8 rounded cursor-pointer border border-[#CBD5E1]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Footer Tagline / Copyright</label>
+                    <input
+                      value={config.footerText || ''}
+                      onChange={(e) => patchDraft({ footerText: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </div>
+                  {activeFtrLink && (
+                    <div className="p-2.5 rounded border border-[#1875F0]/40 bg-[#F4F8FF] dark:bg-blue-950/20 space-y-2">
+                      <p className="font-semibold text-[#1875F0]">Selected Footer Link</p>
+                      <input
+                        value={activeFtrLink.label}
+                        onChange={(e) =>
+                          patchDraft({ footerLinks: ftrLinks.map((l) => (l.id === activeFtrLink.id ? { ...l, label: e.target.value } : l)) })
+                        }
+                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          value={activeFtrLink.target}
+                          onChange={(e) =>
+                            patchDraft({ footerLinks: ftrLinks.map((l) => (l.id === activeFtrLink.id ? { ...l, target: e.target.value } : l)) })
+                          }
+                          className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                        />
+                        <select
+                          value={activeFtrLink.column || 'shop'}
+                          onChange={(e) =>
+                            patchDraft({
+                              footerLinks: ftrLinks.map((l) =>
+                                l.id === activeFtrLink.id ? { ...l, column: e.target.value as StorefrontNavLink['column'] } : l,
+                              ),
+                            })
+                          }
+                          className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                        >
+                          <option value="shop">Storefront Col</option>
+                          <option value="company">Company Col</option>
+                          <option value="support">Customer Care Col</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                  <div className="pt-2 border-t border-[#DCE3EC] dark:border-slate-800 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-semibold text-[#1C2532] dark:text-slate-200">Footer Links</span>
+                      <div className="flex items-center gap-1">
+                        <select
+                          aria-label="Target footer column for new link"
+                          value={newFooterCol}
+                          onChange={(e) => setNewFooterCol(e.target.value as 'shop' | 'company' | 'support')}
+                          className="px-1.5 py-0.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                        >
+                          <option value="shop">Storefront</option>
+                          <option value="company">Company</option>
+                          <option value="support">Customer Care</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const id = `ftr_${Date.now()}`;
+                            patchDraft({
+                              footerLinks: [...ftrLinks, { id, label: 'New Link', target: 'catalog', visible: true, column: newFooterCol }],
+                            });
+                            setSelectedElement({ kind: 'footerLink', id });
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#1875F0] text-white font-semibold hover:bg-[#1261C9]"
+                        >
+                          + Add
+                        </button>
+                      </div>
+                    </div>
+                    {ftrLinks.map((lnk, i) => (
+                      <div key={lnk.id} className="flex items-center gap-1 bg-[#F8FAFC] dark:bg-slate-950 p-1.5 rounded border border-[#DCE3EC] dark:border-slate-800">
+                        <button type="button" onClick={() => setSelectedElement({ kind: 'footerLink', id: lnk.id })} className="flex-1 text-left truncate font-medium">
+                          {lnk.label}
+                        </button>
+                        <select
+                          aria-label={`Column for ${lnk.label}`}
+                          value={lnk.column || 'shop'}
+                          onChange={(e) =>
+                            patchDraft({
+                              footerLinks: ftrLinks.map((l) =>
+                                l.id === lnk.id ? { ...l, column: e.target.value as StorefrontNavLink['column'] } : l,
+                              ),
+                            })
+                          }
+                          className="px-1 py-0.5 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px]"
+                        >
+                          <option value="shop">Shop</option>
+                          <option value="company">Co.</option>
+                          <option value="support">Care</option>
+                        </select>
+                        <button type="button" disabled={i === 0} onClick={() => reorderFooterLinks(i, i - 1)} className="px-1 disabled:opacity-30">↑</button>
+                        <button type="button" disabled={i === ftrLinks.length - 1} onClick={() => reorderFooterLinks(i, i + 1)} className="px-1 disabled:opacity-30">↓</button>
+                        <button
+                          type="button"
+                          onClick={() => patchDraft({ footerLinks: ftrLinks.map((l) => (l.id === lnk.id ? { ...l, visible: !l.visible } : l)) })}
+                          className="px-1 text-[#5C6B7A]"
+                        >
+                          {lnk.visible ? '👁' : '🚫'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => patchDraft({ footerLinks: ftrLinks.filter((l) => l.id !== lnk.id) })}
+                          className="px-1 text-rose-500"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Global Typography, Sizing & Palette */}
+              <div className="pt-3 border-t border-[#DCE3EC] dark:border-slate-800 space-y-2.5">
+                <p className="font-semibold text-[#1C2532] dark:text-slate-200">Global Typography, Sizing &amp; Colors</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Heading Font</label>
+                    <select
+                      value={config.headingFont || 'display'}
+                      onChange={(e) => patchDraft({ headingFont: e.target.value as ThemeConfig['headingFont'] })}
+                      className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="display">Display</option>
+                      <option value="sans">Sans</option>
+                      <option value="serif">Serif</option>
+                      <option value="mono">Mono</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Body Font</label>
+                    <select
+                      value={config.bodyFont || 'sans'}
+                      onChange={(e) => patchDraft({ bodyFont: e.target.value as ThemeConfig['bodyFont'] })}
+                      className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="sans">Sans</option>
+                      <option value="serif">Serif</option>
+                      <option value="mono">Mono</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Font Size</label>
+                    <select
+                      value={config.fontSizeScale || 'md'}
+                      onChange={(e) => patchDraft({ fontSizeScale: e.target.value as ThemeConfig['fontSizeScale'] })}
+                      className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="sm">Compact (14px)</option>
+                      <option value="md">Standard (16px)</option>
+                      <option value="lg">Large (18px)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Container Width</label>
+                    <select
+                      value={config.containerWidth || 'standard'}
+                      onChange={(e) => patchDraft({ containerWidth: e.target.value as ThemeConfig['containerWidth'] })}
+                      className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                    >
+                      <option value="narrow">Narrow</option>
+                      <option value="standard">Standard</option>
+                      <option value="wide">Wide</option>
+                      <option value="full">Full Width</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  <div>
+                    <label className="block text-[10px] text-[#5C6B7A] mb-0.5">Primary</label>
+                    <input type="color" value={config.primaryColor} onChange={(e) => patchDraft({ primaryColor: e.target.value })} className="w-full h-7 rounded cursor-pointer border border-[#CBD5E1]" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#5C6B7A] mb-0.5">Accent</label>
+                    <input type="color" value={config.accentColor} onChange={(e) => patchDraft({ accentColor: e.target.value })} className="w-full h-7 rounded cursor-pointer border border-[#CBD5E1]" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#5C6B7A] mb-0.5">Page Bg</label>
+                    <input type="color" value={config.backgroundColor} onChange={(e) => patchDraft({ backgroundColor: e.target.value })} className="w-full h-7 rounded cursor-pointer border border-[#CBD5E1]" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#5C6B7A] mb-0.5">Surface</label>
+                    <input type="color" value={config.surfaceColor} onChange={(e) => patchDraft({ surfaceColor: e.target.value })} className="w-full h-7 rounded cursor-pointer border border-[#CBD5E1]" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#5C6B7A] mb-0.5">Text</label>
+                    <input type="color" value={config.textColor} onChange={(e) => patchDraft({ textColor: e.target.value })} className="w-full h-7 rounded cursor-pointer border border-[#CBD5E1]" />
+                  </div>
+                </div>
+              </div>
+            </aside>
+          );
+        };
+
+        const previewProps = {
+          slug: store.slug,
+          embeddedPreview: true,
+          overrideThemeConfig: config,
+          visualEditMode,
+          selectedElement,
+          onSelectElement: setSelectedElement,
+          onUpdateDraftConfig: patchDraft,
+          onUpdateSection: patchSection,
+          onReorderSections: reorderSections,
+          onInsertSection: insertSectionAt,
+          onDuplicateSection: duplicateSection,
+          onDeleteSection: deleteSectionById,
+          onReorderHeaderLinks: reorderHeaderLinks,
+          onReorderFooterLinks: reorderFooterLinks,
+          previewSubPage,
+        };
+
+        return (
+          <>
+            {showPreview && !previewFullscreen && (
+              <div className="rounded-lg border border-[#DCE3EC] dark:border-slate-800 bg-[#F4F6F9] dark:bg-slate-950 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C6B7A] dark:text-slate-400 mb-3">
+                  <span>
+                    Live Interactive Storefront Preview · <strong className="text-[#1C2532] dark:text-slate-200">{config.themeId}</strong> · UI Kit:{' '}
+                    <strong className="text-[#1875F0]">{UI_LIBRARY_MAP[config.uiLibrary ?? 'native'].name}</strong> ({viewport})
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
+                      {(['home', 'catalog', 'product', 'account'] as const).map((pg) => (
+                        <button
+                          key={pg}
+                          type="button"
+                          onClick={() => setPreviewSubPage(pg)}
+                          className={`px-2 py-0.5 rounded text-[11px] capitalize font-medium transition ${
+                            previewSubPage === pg
+                              ? 'bg-[#1875F0] text-white'
+                              : 'text-[#5C6B7A] dark:text-slate-300 hover:text-[#1C2532]'
+                          }`}
+                        >
+                          {pg}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={undoStack.length === 0}
+                      onClick={handleUndo}
+                      title="Undo (Cmd/Ctrl+Z)"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 disabled:opacity-40"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={redoStack.length === 0}
+                      onClick={handleRedo}
+                      title="Redo (Cmd/Ctrl+Shift+Z)"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 disabled:opacity-40"
+                    >
+                      <Redo2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisualEditMode((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-semibold transition-colors ${
+                        visualEditMode
+                          ? 'bg-[#1875F0] text-white border-[#1875F0]'
+                          : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 hover:bg-[#E2E8F0] dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <MousePointerClick className="w-3.5 h-3.5" /> {visualEditMode ? 'Visual Edit: ON' : 'Visual Edit Mode'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewFullscreen(true)}
+                      title="Expand Live Preview to Full Screen"
+                      aria-label="Expand Live Preview to Full Screen"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1C2532] dark:text-slate-200 hover:bg-[#E2E8F0] dark:hover:bg-slate-800 font-semibold transition-colors"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" /> Full Screen
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-col lg:flex-row gap-4 items-start">
+                  <div
+                    className={`mx-auto flex-1 min-w-0 border border-[#CBD5E1] dark:border-slate-800 rounded-lg overflow-hidden shadow-lg bg-white transition-all duration-300 ${
+                      viewport === 'mobile' ? 'max-w-[390px]' : viewport === 'tablet' ? 'max-w-[768px]' : 'w-full'
+                    }`}
+                  >
+                    <div className="max-h-[680px] overflow-y-auto">
+                      <StorefrontEngine {...previewProps} />
+                    </div>
+                  </div>
+                  {visualEditMode && renderInspectorPanel()}
+                </div>
+              </div>
+            )}
+
+            {/* FULL-SCREEN LIVE PREVIEW WITH TOP THEME SWITCHER BAR & EXIT BUTTON */}
+            {showPreview && previewFullscreen && (
+              <div className="fixed inset-0 z-50 flex flex-col bg-[#0F172A]">
+                <div className="bg-[#1F2A37] text-slate-200 border-b border-slate-700 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-semibold text-white">Live Preview: {store.name}</span>
+                    <div className="inline-flex rounded-md border border-slate-600 bg-[#263343] p-0.5">
+                      {(
+                        [
+                          ['desktop', Monitor, 'Desktop'],
+                          ['tablet', Tablet, 'Tablet'],
+                          ['mobile', Smartphone, 'Mobile'],
+                        ] as const
+                      ).map(([vp, Icon, label]) => (
+                        <button
+                          key={vp}
+                          type="button"
+                          onClick={() => setViewport(vp)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs transition ${
+                            viewport === vp ? 'bg-[#1875F0] text-white' : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" /> {label}
+                        </button>
+                      ))}
+                    </div>
+                    <label htmlFor="fs-theme-select" className="text-slate-400">
+                      Theme:
+                    </label>
+                    <select
+                      id="fs-theme-select"
+                      value={config.themeId}
+                      onChange={(e) => handleSwitchTheme(e.target.value as ThemeId)}
+                      className="bg-[#263343] border border-slate-600 rounded px-2 py-1 text-xs text-white"
+                    >
+                      {ALL_THEMES_ALPHABETICAL.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <label htmlFor="fs-uilib-select" className="text-slate-400">
+                      UI Kit:
+                    </label>
+                    <select
+                      id="fs-uilib-select"
+                      value={config.uiLibrary ?? 'native'}
+                      onChange={(e) => handleSelectUiLibrary(e.target.value as UiLibraryId)}
+                      className="bg-[#263343] border border-slate-600 rounded px-2 py-1 text-xs text-white"
+                    >
+                      {UI_LIBRARIES.map((lib) => (
+                        <option key={lib.id} value={lib.id}>
+                          {lib.name} ({lib.version})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="inline-flex rounded-md border border-slate-600 bg-[#263343] p-0.5">
+                      {(['home', 'catalog', 'product', 'account'] as const).map((pg) => (
+                        <button
+                          key={pg}
+                          type="button"
+                          onClick={() => setPreviewSubPage(pg)}
+                          className={`px-2 py-1 rounded text-xs capitalize transition ${
+                            previewSubPage === pg ? 'bg-[#1875F0] text-white' : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {pg}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={undoStack.length === 0}
+                      onClick={handleUndo}
+                      title="Undo"
+                      className="p-1.5 rounded border border-slate-600 bg-[#263343] text-slate-200 disabled:opacity-40"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={redoStack.length === 0}
+                      onClick={handleRedo}
+                      title="Redo"
+                      className="p-1.5 rounded border border-slate-600 bg-[#263343] text-slate-200 disabled:opacity-40"
+                    >
+                      <Redo2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVisualEditMode((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-semibold transition-colors ${
+                        visualEditMode
+                          ? 'bg-[#1875F0] text-white border-[#1875F0]'
+                          : 'border-slate-500 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                      }`}
+                    >
+                      <MousePointerClick className="w-3.5 h-3.5" /> {visualEditMode ? 'Visual Edit: ON' : 'Visual Edit'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSaveTheme()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#1875F0] hover:bg-[#1261C9] text-white font-semibold disabled:opacity-50"
+                    >
+                      <Save className="w-3.5 h-3.5" /> {saving ? 'Publishing…' : 'Publish Changes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewFullscreen(false)}
+                      aria-label="Exit Full Screen"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-500 bg-slate-800 hover:bg-slate-700 text-white font-semibold"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" /> Exit Full Screen
+                    </button>
+                  </div>
+                </div>
+                <div className="flex-1 overflow-hidden flex flex-col lg:flex-row gap-4 p-4 bg-[#0F172A]">
+                  <div className="flex-1 overflow-y-auto">
+                    <div
+                      className={`mx-auto border border-slate-700 rounded-lg overflow-hidden shadow-2xl bg-white transition-all duration-300 ${
+                        viewport === 'mobile' ? 'max-w-[390px]' : viewport === 'tablet' ? 'max-w-[768px]' : 'w-full'
+                      }`}
+                    >
+                      <StorefrontEngine {...previewProps} />
+                    </div>
+                  </div>
+                  {visualEditMode && renderInspectorPanel()}
+                </div>
+              </div>
+            )}
+            {mediaPickerTarget && (
+              <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4" onClick={() => setMediaPickerTarget(null)}>
+                <div
+                  className="bg-white dark:bg-slate-900 border border-[#DCE3EC] dark:border-slate-700 rounded-xl max-w-2xl w-full max-h-[80vh] flex flex-col shadow-2xl overflow-hidden"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="px-4 py-3 border-b border-[#DCE3EC] dark:border-slate-800 flex items-center justify-between">
+                    <div>
+                      <p className="font-bold text-sm text-[#1C2532] dark:text-white">Choose Media from Catalog</p>
+                      <p className="text-[11px] text-[#5C6B7A] dark:text-slate-400">Select any product image or upload a new asset</p>
+                    </div>
+                    <button type="button" onClick={() => setMediaPickerTarget(null)} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="p-4 overflow-y-auto flex-1 space-y-3">
+                    {loadingMedia ? (
+                      <p className="text-xs text-[#5C6B7A]">Loading catalog images…</p>
+                    ) : (
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                        {catalogProducts.flatMap((p) =>
+                          (p.images || []).slice(0, 2).map((imgUrl, i) => (
+                            <button
+                              key={`${p.id}_${i}`}
+                              type="button"
+                              onClick={() => {
+                                if (mediaPickerTarget.kind === 'section') {
+                                  patchSection(mediaPickerTarget.id, { imageUrl: imgUrl });
+                                } else {
+                                  patchDraft({ logoImageUrl: imgUrl });
+                                }
+                                setMediaPickerTarget(null);
+                              }}
+                              className="group rounded-lg border border-[#DCE3EC] dark:border-slate-700 overflow-hidden text-left hover:border-[#1875F0] transition"
+                            >
+                              <div className="aspect-square bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                <img src={imgUrl} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition" />
+                              </div>
+                              <p className="p-1.5 text-[10px] truncate text-[#1C2532] dark:text-slate-200">{p.title}</p>
+                            </button>
+                          )),
+                        )}
+                      </div>
+                    )}
+                    {!loadingMedia && catalogProducts.length === 0 && (
+                      <p className="text-xs text-[#5C6B7A]">No catalog product images found.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 }

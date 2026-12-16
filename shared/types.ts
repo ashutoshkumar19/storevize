@@ -579,6 +579,14 @@ export interface PageSection {
   items?: { title: string; quote?: string; author?: string; role?: string; image?: string }[];
 }
 
+export interface StorefrontNavLink {
+  id: string;
+  label: string;
+  target: string;
+  visible: boolean;
+  column?: 'shop' | 'company' | 'support';
+}
+
 export interface ThemeConfig {
   id: string;
   storeId: string;
@@ -590,6 +598,12 @@ export interface ThemeConfig {
   backgroundColor: string;
   surfaceColor: string;
   textColor: string;
+  announcementBgColor?: string;
+  announcementTextColor?: string;
+  headerBgColor?: string;
+  headerTextColor?: string;
+  footerBgColor?: string;
+  footerTextColor?: string;
   buttonRadius: 'none' | 'sm' | 'md' | 'full';
   cardStyle: 'gallery' | 'bordered' | 'editorial' | 'technical';
   headerStyle: 'centered' | 'split' | 'compact';
@@ -597,18 +611,23 @@ export interface ThemeConfig {
   announcementText: string;
   headingFont?: 'display' | 'sans' | 'serif' | 'mono';
   bodyFont?: 'sans' | 'serif' | 'mono';
+  fontSizeScale?: 'sm' | 'md' | 'lg';
+  headingSizeScale?: 'sm' | 'md' | 'lg';
   containerWidth?: 'narrow' | 'standard' | 'wide' | 'full';
   gridColumns?: 2 | 3 | 4;
   sectionSpacing?: 'compact' | 'comfortable' | 'spacious';
   heroLayoutOverride?: string;
+  logoText?: string;
   logoImageUrl?: string;
   faviconUrl?: string;
   headerSticky?: boolean;
   headerShowSearch?: boolean;
   headerShowCurrency?: boolean;
   headerShowLocale?: boolean;
+  headerLinks?: StorefrontNavLink[];
   footerStyle?: 'minimal' | 'columns' | 'editorial';
   footerText?: string;
+  footerLinks?: StorefrontNavLink[];
   sections: PageSection[];
   publishedAt: string;
   previousSnapshots: { savedAt: string; themeId: ThemeId; uiLibrary?: UiLibraryId; primaryColor: string; accentColor: string; sections: PageSection[] }[];
