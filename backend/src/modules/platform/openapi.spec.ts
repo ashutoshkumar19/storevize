@@ -1307,6 +1307,124 @@ export function buildOpenApiSpec() {
           responses: { '201': { description: 'B2B quote submitted', content: jsonContent({ type: 'object' }) }, ...errorResponses },
         },
       },
+      '/storefront/{slug}/cart': {
+        get: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Fetch persisted shopper cart from PostgreSQL by sessionId',
+          parameters: [slugParam, { name: 'sessionId', in: 'query', schema: { type: 'string' } }],
+          responses: { '200': { description: 'Cart items and currency', content: jsonContent({ type: 'object' }) } },
+        },
+        post: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Persist shopper cart items to PostgreSQL carts & cart_items',
+          parameters: [slugParam],
+          requestBody: { required: true, content: jsonContent({ type: 'object' }, { sessionId: 'sess_abc', items: [] }) },
+          responses: { '201': { description: 'Cart saved', content: jsonContent({ type: 'object' }) } },
+        },
+      },
+      '/storefront/{slug}/wishlist': {
+        get: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Fetch persisted shopper wishlist from PostgreSQL',
+          parameters: [slugParam, { name: 'sessionId', in: 'query', schema: { type: 'string' } }],
+          responses: { '200': { description: 'Wishlist product IDs', content: jsonContent({ type: 'object' }) } },
+        },
+        post: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Persist shopper wishlist product IDs to PostgreSQL',
+          parameters: [slugParam],
+          requestBody: { required: true, content: jsonContent({ type: 'object' }, { sessionId: 'sess_abc', productIds: [] }) },
+          responses: { '201': { description: 'Wishlist saved', content: jsonContent({ type: 'object' }) } },
+        },
+      },
+      '/storefront/{slug}/products/search': {
+        get: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Faceted storefront product search with currency-aware price filtering',
+          parameters: [
+            slugParam,
+            { name: 'q', in: 'query', schema: { type: 'string' } },
+            { name: 'categoryId', in: 'query', schema: { type: 'string' } },
+            { name: 'minPrice', in: 'query', schema: { type: 'number' } },
+            { name: 'maxPrice', in: 'query', schema: { type: 'number' } },
+            { name: 'inStock', in: 'query', schema: { type: 'boolean' } },
+            { name: 'currencyCode', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Matching products and facet counts', content: jsonContent({ type: 'object' }) } },
+        },
+      },
+      '/storefront/{slug}/account/register': {
+        post: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Register a store-scoped shopper account',
+          parameters: [slugParam],
+          requestBody: { required: true, content: jsonContent({ type: 'object' }, { name: 'Aarav Mehta', email: 'aarav@example.com', password: 'password123' }) },
+          responses: { '201': { description: 'Shopper token and profile', content: jsonContent({ type: 'object' }) }, ...errorResponses },
+        },
+      },
+      '/storefront/{slug}/account/login': {
+        post: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Sign in to a store-scoped shopper account',
+          parameters: [slugParam],
+          requestBody: { required: true, content: jsonContent({ type: 'object' }, { email: 'aarav@example.com', password: 'password123' }) },
+          responses: { '201': { description: 'Shopper token and profile', content: jsonContent({ type: 'object' }) }, ...errorResponses },
+        },
+      },
+      '/storefront/{slug}/account/me': {
+        get: {
+          tags: ['Public Storefront & Payments'],
+          security: [{ bearerAuth: [] }],
+          summary: 'Get authenticated shopper profile, orders, returns, and subscriptions',
+          parameters: [slugParam],
+          responses: { '200': { description: 'Shopper account portal payload', content: jsonContent({ type: 'object' }) }, ...errorResponses },
+        },
+      },
+      '/storefront/{slug}/account/addresses': {
+        put: {
+          tags: ['Public Storefront & Payments'],
+          security: [{ bearerAuth: [] }],
+          summary: 'Update saved shipping addresses for the authenticated shopper',
+          parameters: [slugParam],
+          requestBody: { required: true, content: jsonContent({ type: 'object' }, { addresses: [] }) },
+          responses: { '200': { description: 'Updated addresses', content: jsonContent({ type: 'object' }) }, ...errorResponses },
+        },
+      },
+      '/storefront/{slug}/account/returns': {
+        post: {
+          tags: ['Public Storefront & Payments'],
+          security: [{ bearerAuth: [] }],
+          summary: 'Submit a self-serve RMA return request for a shopper order',
+          parameters: [slugParam],
+          requestBody: { required: true, content: jsonContent({ type: 'object' }, { orderId: 'ord_1', reason: 'Size exchange' }) },
+          responses: { '201': { description: 'Return RMA created', content: jsonContent({ type: 'object' }) }, ...errorResponses },
+        },
+      },
+      '/storefront/{slug}/auth/{provider}/start': {
+        get: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'Initiate OAuth 2.0 social login (google, facebook, instagram, x, apple) for a store',
+          parameters: [slugParam, { name: 'provider', in: 'path', required: true, schema: { type: 'string', enum: ['google', 'facebook', 'instagram', 'x', 'apple'] } }],
+          responses: { '302': { description: 'Redirect to OAuth provider consent screen' } },
+        },
+      },
+      '/storefront/{slug}/auth/{provider}/callback': {
+        get: {
+          tags: ['Public Storefront & Payments'],
+          summary: 'OAuth 2.0 callback for Google, Facebook, Instagram, and X social logins',
+          parameters: [slugParam, { name: 'provider', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '302': { description: 'Redirect back to storefront account with shopperToken' } },
+        },
+      },
+      '/auth/currencies': {
+        patch: {
+          tags: ['Auth & Merchant Stores'],
+          security: [{ bearerAuth: [] }],
+          summary: 'Update store currency exchange rates (normalized to USD)',
+          requestBody: { required: true, content: jsonContent({ type: 'object' }, { rates: [{ code: 'INR', rateFromBase: 83.5 }] }) },
+          responses: { '200': { description: 'Updated currency list', content: jsonContent({ type: 'object' }) }, ...errorResponses },
+        },
+      },
       '/storefront/resolve-host': {
         get: {
           tags: ['Public Storefront & Payments'],
@@ -1668,6 +1786,17 @@ export function buildOpenApiSpec() {
     'GET /storefront/{slug}/customer-orders': { orders: [{ id: 'ord_9182', orderNumber: 'SV-1001', status: 'confirmed', total: 4500 }] },
     'POST /storefront/{slug}/reviews': { review: { id: 'rev_1', productId: 'prod_lamp_01', rating: 5, author: 'John Doe', comment: 'Great build quality.' } },
     'POST /storefront/{slug}/b2b-quote': { quote: { id: 'q_1', companyName: 'Doe Enterprises', status: 'submitted', items: [] } },
+    'GET /storefront/{slug}/cart': { items: [], currency: 'INR' },
+    'POST /storefront/{slug}/cart': { ok: true, count: 1 },
+    'GET /storefront/{slug}/wishlist': { productIds: [] },
+    'POST /storefront/{slug}/wishlist': { ok: true, productIds: [] },
+    'GET /storefront/{slug}/products/search': { products: [], total: 0, currency: 'INR', exchangeRate: 1, facets: { categories: {}, inStockCount: 0, minPrice: 0, maxPrice: 0 } },
+    'POST /storefront/{slug}/account/register': { token: 'shopper_tok', customer: { id: 'cust_1', email: 'aarav@example.com', name: 'Aarav Mehta' } },
+    'POST /storefront/{slug}/account/login': { token: 'shopper_tok', customer: { id: 'cust_1', email: 'aarav@example.com', name: 'Aarav Mehta' } },
+    'GET /storefront/{slug}/account/me': { customer: { id: 'cust_1', name: 'Aarav Mehta' }, orders: [], returns: [], subscriptions: [] },
+    'PUT /storefront/{slug}/account/addresses': { customer: { id: 'cust_1', addresses: [] } },
+    'POST /storefront/{slug}/account/returns': { returnRequest: { id: 'rma_1', status: 'requested' } },
+    'PATCH /auth/currencies': { currencies: [{ code: 'INR', rateFromBase: 83.5 }] },
     'GET /storefront/resolve-host': { resolved: false, host: 'localhost' },
     'GET /stores/{storeId}/domains': { domains: [], storeSlug: 'alder-loom', defaultStorefrontUrl: 'http://localhost:3100/s/alder-loom', primaryDomain: null, edgeConfig: {}, sandboxVerificationAllowed: false, registrarGuides: {} },
     'POST /stores/{storeId}/domains': { domain: { id: 'dom_1', hostname: 'shop.mybrand.com', verified: false, txtRecord: '_storevize-verify.shop.mybrand.com' } },

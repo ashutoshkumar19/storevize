@@ -55,10 +55,11 @@ Read the complete customer & cloud deployment manual in **[`docs/CUSTOMER_GUIDE.
 
 ## Highlights
 
-- **100 Switchable Storefront Themes** across 16 hero layouts and 12 card styles (Traditional, Aesthetic, Modern, Indic, Continental & Automotive designs), decoupled from commerce data with zero-data-loss live switching.
-- **INR (₹) & Global Multi-Currency + Indian GST** alongside PhonePe (`X-VERIFY`), Paytm (HMAC-SHA256), Razorpay, Stripe, PayPal, and COD.
+- **100+ Switchable Storefront Themes & 9 UI Toolkits** across 16 hero layouts and 12 card styles (Traditional, Aesthetic, Modern, Indic, Continental & Automotive designs), decoupled from commerce data with zero-data-loss live switching and SSR SEO/OpenGraph + JSON-LD meta injection.
+- **Global Markets, All 22 Indian Languages & Exchange Rates**: Unified Country / Language / Currency selector (theme & UI-toolkit aware), admin **Markets & Localization** control panel, base-currency product & tax anchoring with live FX conversion, and **INR (₹) + Indian GST** alongside PhonePe (`X-VERIFY`), Paytm (HMAC-SHA256), Razorpay, Stripe, PayPal, and COD.
+- **Storefront Shopper Accounts & Social Logins**: Store-scoped customer registration/login, saved addresses, loyalty points, one-click reorder, self-serve RMA returns, and per-store configurable OAuth 2.0 social logins (**Google, Facebook, Instagram, X, Apple**).
 - **22 Native Marketplace & Logistics Connectors**: 12 Marketplaces (Amazon, Flipkart, Snapdeal, Myntra, Nykaa, Nykaa Fashion, IndiaMART, eBay, Meesho, JioMart, Walmart, Etsy) and 10 Logistics Carriers (Shiprocket, Delhivery, DHL, Blue Dart, FedEx, Xpressbees, Shadowfax, India Post, DTDC, Ecom Express).
-- **Full Omnichannel Suite**: Flexible product variants/options/volume tiers, POS register sessions, multi-warehouse ATP & Purchase Orders, B2B wholesale accounts, subscriptions, GDPR export/erasure, and OpenAPI 3.1.
+- **Full Omnichannel Suite & PostgreSQL-First Scale**: Normalized multi-tenant PostgreSQL 16 schema with `FORCE RLS`, cursor-paginated queries, faceted search, persisted storefront carts/wishlists, POS register sessions, multi-warehouse ATP, B2B wholesale, subscriptions, and OpenAPI 3.1.
 
 ---
 
@@ -100,10 +101,13 @@ docker compose -f backend/docker-compose.yml up -d --build
 BACKEND_URL=http://localhost:3000 docker compose -f frontend/docker-compose.yml up -d --build
 ```
 
-### Local Development
+### Local Development (PostgreSQL Required)
 ```bash
+docker compose -f docker-compose.dev.yml up -d
+cp .env.example .env
+# Set DATABASE_URL (local Docker Postgres or any cloud Postgres with ?sslmode=require) and SESSION_SECRET
 npm install
-npm run test       # Unit tests (commerce engine, 100+ themes, 22 connectors, BaseRepository)
+npm run test       # Unit tests (commerce engine, markets, 100+ themes, 22 connectors, BaseRepository)
 npm run dev        # Starts NestJS API (:3000) + Dedicated Storefront (:3100)
 npm run test:nfr   # Full NFR suite (auth, RBAC, concurrency, 100+ themes, 22 connectors)
 ```
