@@ -28,6 +28,19 @@ export const productSchema = z.object({
   productOptions: z.array(z.any()).optional(),
   attributes: z.record(z.string(), z.string()).optional(),
   customFields: z.record(z.string(), z.string()).optional(),
+  compatibility: z
+    .array(
+      z.object({
+        dimensionType: z.enum(['vehicle', 'device', 'universal']).default('vehicle'),
+        make: z.string().max(80),
+        model: z.string().max(80),
+        yearFrom: z.coerce.number().int().min(1900).max(2050).optional(),
+        yearTo: z.coerce.number().int().min(1900).max(2050).optional(),
+        trim: z.string().max(80).optional(),
+        notes: z.string().max(240).optional(),
+      }),
+    )
+    .optional(),
   volumeTiers: z
     .array(z.object({ minQty: z.coerce.number().int().min(1), discountPercent: z.coerce.number().min(0).max(90) }))
     .optional(),

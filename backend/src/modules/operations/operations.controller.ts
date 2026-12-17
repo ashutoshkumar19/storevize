@@ -4,8 +4,10 @@ import type {
   AdjustStockDto,
   CreateCustomerDto,
   CreatePurchaseOrderDto,
+  RegisterInventoryUnitDto,
   ReplyTicketDto,
   UpdateCustomerDto,
+  UpdateInventoryUnitDto,
   UpdateSubscriptionDto,
 } from '../../dto/operations.dto';
 import { OperationsService } from './operations.service';
@@ -23,6 +25,21 @@ export class OperationsController {
   @Post('inventory/adjust')
   adjustStock(@Req() req: AuthedRequest, @Param('storeId') storeId: string, @Body() body: AdjustStockDto) {
     return this.operationsService.adjustStock(req.merchantUser!, storeId, body);
+  }
+
+  @Post('inventory/units')
+  registerInventoryUnit(@Req() req: AuthedRequest, @Param('storeId') storeId: string, @Body() body: RegisterInventoryUnitDto) {
+    return this.operationsService.registerInventoryUnit(req.merchantUser!, storeId, body);
+  }
+
+  @Patch('inventory/units/:unitId')
+  updateInventoryUnit(
+    @Req() req: AuthedRequest,
+    @Param('storeId') storeId: string,
+    @Param('unitId') unitId: string,
+    @Body() body: UpdateInventoryUnitDto,
+  ) {
+    return this.operationsService.updateInventoryUnit(req.merchantUser!, storeId, unitId, body);
   }
 
   @Post('purchase-orders')

@@ -239,9 +239,11 @@ export function ShopperAccountPortal({
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const oauthToken = params.get('shopperToken');
-    const authErr = params.get('authError');
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashRaw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
+    const hashParams = new URLSearchParams(hashRaw);
+    const oauthToken = hashParams.get('shopperToken') || searchParams.get('shopperToken');
+    const authErr = searchParams.get('authError') || hashParams.get('authError');
     if (oauthToken) {
       try {
         window.localStorage.setItem(tokenKey, oauthToken);
@@ -251,10 +253,13 @@ export function ShopperAccountPortal({
       setToken(oauthToken);
     }
     if (oauthToken || authErr) {
-      params.delete('shopperToken');
-      params.delete('authError');
-      const clean = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
-      window.history.replaceState(null, '', clean);
+      searchParams.delete('shopperToken');
+      searchParams.delete('authError');
+      hashParams.delete('shopperToken');
+      hashParams.delete('authError');
+      const nextSearch = searchParams.toString() ? `?${searchParams.toString()}` : '';
+      const nextHash = hashParams.toString() ? `#${hashParams.toString()}` : '';
+      window.history.replaceState(null, '', `${window.location.pathname}${nextSearch}${nextHash}`);
     }
   }, [tokenKey]);
 

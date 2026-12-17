@@ -35,15 +35,20 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SafeImage } from '../../components/ui/Primitives';
+import { CompatibilityFinderBar, DynamicFacetSidebar } from '../../components/storefront/DynamicFacetFilterBar';
+import { IndustryPdpModules } from '../../components/storefront/IndustryPdpModules';
 import { RegionSelectorPopover } from '../../components/storefront/RegionSelectorPopover';
 import { ShopperAccountPortal, type ShopperPortalTab } from '../../components/storefront/ShopperAccountPortal';
 import { apiRequest } from '../../lib/api';
 import { computeRelativeExchangeRate, formatMoney as formatCurrencyMoney, summarizeProductOptions, type CheckoutQuoteResult } from '../../../../shared/commerce-engine';
+import { resolveStorefrontLink, sanitizeRichHtml } from '../../../../shared/link-resolver';
 import { DIAL_CODE_OPTIONS } from '../../../../shared/markets-catalog';
+import { resolveThemeArchitecture } from '../../../../shared/theme-catalog';
 import type {
   Category,
   CmsPage,
   CurrencyRate,
+  LinkTargetRef,
   Order,
   PageSection,
   PaymentGatewayConfig,
@@ -51,6 +56,7 @@ import type {
   ProductReview,
   ShippingZone,
   Store,
+  StoreIndustryConfig,
   StorefrontNavLink,
   ThemeConfig,
   ThemeId,
@@ -69,6 +75,8 @@ import {
 interface StorefrontPayload {
   store: Store;
   themeConfig: ThemeConfig;
+  industryConfig?: StoreIndustryConfig;
+  totalProductCount?: number;
   categories: Category[];
   products: Product[];
   reviews: ProductReview[];
@@ -127,6 +135,9 @@ function parseStorefrontSubPage(storeSlug: string, pathname: string, search: str
     const cmsSlug = decodeURIComponent(rest.slice('pages/'.length));
     if (cmsSlug) return { kind: 'cms', slug: cmsSlug };
   }
+  if (rest && !['confirmation'].includes(rest)) {
+    return { kind: 'cms', slug: decodeURIComponent(rest) };
+  }
   return { kind: 'home' };
 }
 
@@ -155,6 +166,7 @@ interface StorefrontEngineProps {
   onReorderHeaderLinks?: (fromIdx: number, toIdx: number) => void;
   onReorderFooterLinks?: (fromIdx: number, toIdx: number) => void;
   previewSubPage?: 'home' | 'catalog' | 'product' | 'account';
+  previewViewport?: 'desktop' | 'tablet' | 'mobile';
 }
 
 export function StorefrontEngine({
@@ -174,6 +186,7 @@ export function StorefrontEngine({
   onReorderHeaderLinks,
   onReorderFooterLinks,
   previewSubPage,
+  previewViewport = 'desktop',
 }: StorefrontEngineProps) {
   const { setView, cartByStore, addToCart, updateCartQty, removeFromCart, clearCart, wishlistIds, toggleWishlist, pushToast, user } =
     useAppStore();
@@ -214,13 +227,19 @@ export function StorefrontEngine({
   const [previewThemeOverride, setPreviewThemeOverride] = useState<ThemeId | null>(null);
   const [previewUiLibOverride, setPreviewUiLibOverride] = useState<UiLibraryId | null>(null);
 
-  // Catalog filters
+  // Catalog filters & server-side faceted search state
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc' | 'rating'>('featured');
+  const [sortBy, setSortBy] = useState<string>('featured');
   const [inStockOnly, setInStockOnly] = useState(false);
   const [minPriceFilter, setMinPriceFilter] = useState('');
   const [maxPriceFilter, setMaxPriceFilter] = useState('');
+  const [selectedFacets, setSelectedFacets] = useState<Record<string, string[]>>({});
+  const [compatFilter, setCompatFilter] = useState<{ make: string; model: string; year: string }>({ make: '', model: '', year: '' });
+  const [remoteSearchItems, setRemoteSearchItems] = useState<Product[] | null>(null);
+  const [remoteFacetCounts, setRemoteFacetCounts] = useState<Record<string, Record<string, number>>>({});
+  const [compatOptions, setCompatOptions] = useState<{ makes: string[]; models: string[] }>({ makes: [], models: [] });
+  const [customizationNote, setCustomizationNote] = useState('');
 
   // PDP state
   const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(undefined);
@@ -522,11 +541,25 @@ export function StorefrontEngine({
     serif: 'font-serif',
     mono: 'font-mono-tabular',
   };
+  const cardStyleToVariant: Record<ThemeConfig['cardStyle'], typeof baseTheme.cardVariant> = {
+    gallery: 'minimal-borderless',
+    bordered: 'retail',
+    editorial: 'editorial',
+    technical: 'spec-sheet',
+  };
+  const resolvedCardVariant = (!previewThemeOverride && effectiveThemeConfig?.cardVariantOverride
+    ? effectiveThemeConfig.cardVariantOverride
+    : !previewThemeOverride &&
+        effectiveThemeConfig?.cardStyle &&
+        effectiveThemeConfig.cardStyle !== baseTheme.cardStyle
+      ? cardStyleToVariant[effectiveThemeConfig.cardStyle]
+      : baseTheme.cardVariant) as typeof baseTheme.cardVariant;
   const theme = {
     ...baseTheme,
     heroLayout: (!previewThemeOverride && effectiveThemeConfig?.heroLayoutOverride
       ? effectiveThemeConfig.heroLayoutOverride
       : baseTheme.heroLayout) as typeof baseTheme.heroLayout,
+    cardVariant: resolvedCardVariant,
     headingFont:
       !previewThemeOverride && effectiveThemeConfig?.headingFont
         ? fontMap[effectiveThemeConfig.headingFont] || baseTheme.headingFont
@@ -536,6 +569,7 @@ export function StorefrontEngine({
         ? fontMap[effectiveThemeConfig.bodyFont] || baseTheme.bodyFont
         : baseTheme.bodyFont,
   };
+  const themeArchitecture = useMemo(() => resolveThemeArchitecture(theme), [theme.industryGroup, theme.heroLayout, theme.cardVariant]);
   const containerMaxClass =
     effectiveThemeConfig?.containerWidth === 'narrow'
       ? 'max-w-5xl'
@@ -546,8 +580,20 @@ export function StorefrontEngine({
           : 'max-w-7xl';
   const resolveGridCols = (sectionCols?: 2 | 3 | 4) => {
     const cols = sectionCols ?? (!previewThemeOverride ? effectiveThemeConfig?.gridColumns : undefined);
-    if (!cols) return theme.gridCols;
     const gapClass = theme.gridCols.match(/\bgap-\S+/)?.[0] || 'gap-6';
+    if (embeddedPreview) {
+      if (previewViewport === 'mobile') return `grid-cols-1 ${gapClass}`;
+      if (previewViewport === 'tablet') return `grid-cols-2 ${gapClass}`;
+      if (cols === 2) return `grid-cols-2 ${gapClass}`;
+      if (cols === 3) return `grid-cols-3 ${gapClass}`;
+      if (cols === 4) return `grid-cols-4 ${gapClass}`;
+      // In embedded desktop preview, promote lg:grid-cols-N so desktop columns show accurately in split view
+      if (theme.gridCols.includes('lg:grid-cols-4') || theme.gridCols.includes('grid-cols-4')) return `grid-cols-4 ${gapClass}`;
+      if (theme.gridCols.includes('lg:grid-cols-3') || theme.gridCols.includes('grid-cols-3')) return `grid-cols-3 ${gapClass}`;
+      if (theme.gridCols.includes('lg:grid-cols-2') || theme.gridCols.includes('md:grid-cols-2') || theme.gridCols.includes('sm:grid-cols-2')) return `grid-cols-2 ${gapClass}`;
+      return theme.gridCols;
+    }
+    if (!cols) return theme.gridCols;
     if (cols === 2) return `grid-cols-1 sm:grid-cols-2 ${gapClass}`;
     if (cols === 3) return `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${gapClass}`;
     return `grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 ${gapClass}`;
@@ -556,8 +602,58 @@ export function StorefrontEngine({
   const activeHeaderStyle = previewThemeOverride ? theme.headerStyle : effectiveThemeConfig?.headerStyle ?? theme.headerStyle;
   const strings = LOCALE_STRINGS[locale] ?? LOCALE_STRINGS['en-US'];
 
+  useEffect(() => {
+    if (!data || embeddedPreview) return;
+    const qs = new URLSearchParams();
+    if (searchQuery.trim()) qs.set('q', searchQuery.trim());
+    if (selectedCategory !== 'all') qs.set('categoryId', selectedCategory);
+    if (inStockOnly) qs.set('inStock', 'true');
+    if (minPriceFilter.trim()) qs.set('minPrice', String(Number(minPriceFilter) / (relativeExchangeRate || 1)));
+    if (maxPriceFilter.trim()) qs.set('maxPrice', String(Number(maxPriceFilter) / (relativeExchangeRate || 1)));
+    if (sortBy) qs.set('sort', sortBy);
+    if (Object.values(selectedFacets).some((v) => v.length > 0)) qs.set('facets', JSON.stringify(selectedFacets));
+    if (compatFilter.make) qs.set('compatMake', compatFilter.make);
+    if (compatFilter.model) qs.set('compatModel', compatFilter.model);
+    if (compatFilter.year) qs.set('compatYear', compatFilter.year);
+    qs.set('locale', locale);
+
+    let cancelled = false;
+    apiRequest<{
+      items: Product[];
+      facetCounts: Record<string, Record<string, number>>;
+      compatibilityOptions: { makes: string[]; models: string[] };
+    }>(`/storefront/${encodeURIComponent(slug)}/catalog/search?${qs.toString()}`)
+      .then((res) => {
+        if (cancelled) return;
+        setRemoteSearchItems(res.items);
+        setRemoteFacetCounts(res.facetCounts || {});
+        setCompatOptions(res.compatibilityOptions || { makes: [], models: [] });
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteSearchItems(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    data,
+    slug,
+    embeddedPreview,
+    searchQuery,
+    selectedCategory,
+    inStockOnly,
+    minPriceFilter,
+    maxPriceFilter,
+    sortBy,
+    selectedFacets,
+    compatFilter,
+    locale,
+    relativeExchangeRate,
+  ]);
+
   const filteredProducts = useMemo(() => {
     if (!data) return [];
+    if (remoteSearchItems && !embeddedPreview) return remoteSearchItems;
     let list = [...data.products];
     if (selectedCategory !== 'all') {
       list = list.filter((p) => p.categoryId === selectedCategory);
@@ -569,6 +665,7 @@ export function StorefrontEngine({
           p.title.toLowerCase().includes(q) ||
           p.sku.toLowerCase().includes(q) ||
           p.description.toLowerCase().includes(q) ||
+          Object.values(p.attributes ?? {}).some((v) => v.toLowerCase().includes(q)) ||
           p.tags.some((t) => t.toLowerCase().includes(q)),
       );
     }
@@ -583,12 +680,38 @@ export function StorefrontEngine({
     if (maxVal !== undefined && Number.isFinite(maxVal)) {
       list = list.filter((p) => p.price * relativeExchangeRate <= maxVal);
     }
+    for (const [k, vals] of Object.entries(selectedFacets)) {
+      if (!vals.length) continue;
+      list = list.filter((p) => {
+        const raw = (p.attributes?.[k] ?? p.customFields?.[k] ?? '').toLowerCase();
+        return vals.some((w) => raw.split(',').map((s) => s.trim()).includes(w.toLowerCase()) || raw === w.toLowerCase());
+      });
+    }
+    if (compatFilter.make || compatFilter.model || compatFilter.year) {
+      const mk = compatFilter.make.toLowerCase();
+      const md = compatFilter.model.toLowerCase();
+      const yr = compatFilter.year ? Number(compatFilter.year) : undefined;
+      list = list.filter((p) => {
+        const amk = (p.attributes?.make || '').toLowerCase();
+        if (amk === 'universal') return true;
+        if (p.compatibility?.length) {
+          return p.compatibility.some(
+            (c) =>
+              (!mk || c.make.toLowerCase() === mk || c.make.toLowerCase() === 'universal') &&
+              (!md || c.model.toLowerCase().includes(md)) &&
+              (!yr || ((c.yearFrom === undefined || yr >= c.yearFrom) && (c.yearTo === undefined || yr <= c.yearTo))),
+          );
+        }
+        return (!mk || amk === mk) && (!md || (p.attributes?.model || '').toLowerCase().includes(md));
+      });
+    }
     if (sortBy === 'price-asc') list.sort((a, b) => a.price - b.price);
     else if (sortBy === 'price-desc') list.sort((a, b) => b.price - a.price);
     else if (sortBy === 'rating') list.sort((a, b) => b.rating - a.rating);
+    else if (sortBy === 'newest') list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     else list.sort((a, b) => Number(b.featured) - Number(a.featured));
     return list;
-  }, [data, selectedCategory, searchQuery, sortBy, inStockOnly, minPriceFilter, maxPriceFilter, relativeExchangeRate]);
+  }, [data, remoteSearchItems, embeddedPreview, selectedCategory, searchQuery, sortBy, inStockOnly, minPriceFilter, maxPriceFilter, selectedFacets, compatFilter, relativeExchangeRate]);
 
   const openProduct = (product: Product) => {
     setSelectedVariantId(product.variants[0]?.id);
@@ -909,7 +1032,7 @@ export function StorefrontEngine({
     );
   }
 
-  const { store, categories, products, reviews, cmsPages, shippingZones, paymentGateways, currencies } = data;
+  const { store, categories, products, reviews, cmsPages, shippingZones, paymentGateways, currencies, industryConfig } = data;
   const primaryColor = previewThemeOverride ? theme.primaryHex : effectiveThemeConfig.primaryColor || theme.primaryHex;
   const accentColor = previewThemeOverride ? theme.accentHex : effectiveThemeConfig.accentColor || theme.accentHex;
   const primaryFg = getContrastTextColor(primaryColor);
@@ -1496,54 +1619,83 @@ export function StorefrontEngine({
   };
 
   // ==================== PAGE BUILDER SECTION RENDERER ====================
-  const navigateSectionCta = (target?: string) => {
-    if (embeddedPreview && visualEditMode) return;
-    const t = (target || '').trim();
-    if (!t || t === 'catalog' || t === '/catalog') {
-      setSelectedCategory('all');
-      setSubPage({ kind: 'catalog' });
-    } else if (t === 'home' || t === '/') {
-      setSubPage({ kind: 'home' });
-    } else if (t === 'account' || t === '/account') {
-      setSubPage({ kind: 'account' });
-    } else if (t.startsWith('cms:')) {
-      setSubPage({ kind: 'cms', slug: t.slice(4) });
-    } else if (t.startsWith('#')) {
-      const id = t.slice(1);
-      (document.querySelector(`[data-section-id="${id}"]`) || document.getElementById(id))?.scrollIntoView({ behavior: 'smooth' });
-    } else if (/^https?:\/\//i.test(t)) {
-      window.open(t, '_blank', 'noopener,noreferrer');
-    } else if (data?.cmsPages.some((p) => p.slug === t)) {
-      setSubPage({ kind: 'cms', slug: t });
-    } else {
-      setSubPage({ kind: 'catalog' });
+  const applyResolvedRoute = (route: ReturnType<typeof resolveStorefrontLink>) => {
+    switch (route.kind) {
+      case 'home':
+        setSubPage({ kind: 'home' });
+        break;
+      case 'catalog':
+        setSelectedCategory(route.categoryId || 'all');
+        setSubPage({ kind: 'catalog', categoryId: route.categoryId });
+        break;
+      case 'product':
+        setSubPage({ kind: 'product', productId: route.productId });
+        break;
+      case 'checkout':
+        setSubPage({ kind: 'checkout' });
+        break;
+      case 'account':
+        setSubPage({ kind: 'account' });
+        break;
+      case 'cms':
+        setSubPage({ kind: 'cms', slug: route.slug });
+        break;
+      case 'anchor':
+        (document.querySelector(`[data-section-id="${route.sectionId}"]`) || document.getElementById(route.sectionId))?.scrollIntoView({ behavior: 'smooth' });
+        break;
+      case 'external':
+        window.open(route.url, '_blank', 'noopener,noreferrer');
+        break;
     }
+  };
+
+  const navigateSectionCta = (target?: string, linkRef?: LinkTargetRef) => {
+    if (embeddedPreview && visualEditMode) return;
+    const route = resolveStorefrontLink(target, linkRef, { cmsPages, categories, products });
+    applyResolvedRoute(route);
   };
 
   const renderSectionBadge = (section: PageSection) =>
     section.badgeText ? (
       <span
         className={`inline-block px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] border mb-2 ${btnRadius}`}
-        style={{ borderColor: accentColor, color: accentColor }}
+        style={{ borderColor: section.textColor || accentColor, color: section.textColor || accentColor }}
       >
         {section.badgeText}
       </span>
+    ) : null;
+
+  const renderSectionBody = (section: PageSection, extraCls = '') =>
+    section.body ? (
+      <p
+        className={`text-sm ${section.textColor ? '' : theme.textMuted} leading-relaxed whitespace-pre-line ${extraCls}`}
+        style={section.textColor ? { color: section.textColor, opacity: 0.85 } : undefined}
+      >
+        {section.body}
+      </p>
     ) : null;
 
   const renderPageSection = (section: PageSection) => {
     if (!section.visible && !Boolean(embeddedPreview && visualEditMode)) return null;
 
     const align = section.alignment;
-    const paraAlignCls = align === 'center' ? 'mx-auto' : align === 'right' ? 'ml-auto' : '';
+    const paraAlignCls = align === 'center' ? 'mx-auto text-center' : align === 'right' ? 'ml-auto text-right' : '';
     const flexAlignCls = align === 'center' ? 'justify-center' : align === 'right' ? 'justify-end' : '';
     const btnAlignCls = align === 'center' ? 'mx-auto' : align === 'right' ? 'ml-auto' : '';
     const imgFirstCls = section.imagePosition === 'left' ? 'lg:order-first' : section.imagePosition === 'right' ? 'lg:order-last' : '';
+    const copyOrderCls = section.imagePosition === 'right' ? 'lg:order-first' : section.imagePosition === 'left' ? 'lg:order-last' : '';
+    const hasCustomBg = Boolean(section.backgroundColor);
+    const hasCustomText = Boolean(section.textColor);
+    const secTextStyle = hasCustomText ? { color: section.textColor } : undefined;
+    const secMutedStyle = hasCustomText ? { color: section.textColor, opacity: 0.78 } : undefined;
+    const secBgStyle = hasCustomBg ? { backgroundColor: section.backgroundColor } : undefined;
+    const secRootStyle = hasCustomBg || hasCustomText ? { ...secBgStyle, ...secTextStyle } : undefined;
 
     if (section.type === 'hero') {
       // 1. FASHION-SPLIT (Token-accurate split editorial hero)
       if (theme.heroLayout === 'fashion-split') {
         return (
-          <section key={section.id} className={`grid grid-cols-1 lg:grid-cols-12 border-b ${theme.borderClass}`}>
+          <section key={section.id} style={secRootStyle} className={`grid grid-cols-1 lg:grid-cols-12 border-b ${theme.borderClass}`}>
             <div className={`lg:col-span-7 aspect-[16/10] lg:aspect-auto lg:min-h-[520px] ${theme.surfaceBg} overflow-hidden ${imgFirstCls}`}>
               <SafeImage
                 src={section.imageUrl || products[0]?.images[0]}
@@ -1551,20 +1703,23 @@ export function StorefrontEngine({
                 className="w-full h-full object-cover"
               />
             </div>
-            <div className={`lg:col-span-5 p-8 lg:p-14 flex flex-col justify-between ${theme.pageBg}`}>
-              <p className={`text-[11px] font-fashion uppercase tracking-[0.22em] ${theme.textMuted}`}>
+            <div className={`lg:col-span-5 p-8 lg:p-14 flex flex-col justify-between ${hasCustomBg ? '' : theme.pageBg} ${copyOrderCls}`}>
+              <p className={`text-[11px] font-fashion uppercase tracking-[0.22em] ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>
                 {section.badgeText || `${store.name} · Seasonal Lookbook`}
               </p>
               <div className="my-8">
-                <h1 className={`${theme.headingFont} text-4xl lg:text-6xl font-bold uppercase tracking-tight ${theme.textPrimary} leading-[0.98]`}>
+                <h1 className={`${theme.headingFont} text-4xl lg:text-6xl font-bold uppercase tracking-tight ${hasCustomText ? '' : theme.textPrimary} leading-[0.98]`} style={secTextStyle}>
                   {section.title}
                 </h1>
-                <p className={`mt-5 text-sm ${theme.textMuted} leading-relaxed max-w-md ${paraAlignCls}`}>{section.subtitle}</p>
+                {section.subtitle && (
+                  <p className={`mt-5 text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed max-w-md ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {renderSectionBody(section, `mt-3 max-w-md ${paraAlignCls}`)}
               </div>
               <div className={`flex flex-wrap gap-3 ${flexAlignCls}`}>
                 <button
                   type="button"
-                  onClick={() => navigateSectionCta(section.ctaTarget)}
+                  onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
                   style={{ backgroundColor: primaryColor, color: primaryFg }}
                   className={`w-fit ${btnAlignCls} px-7 py-3.5 text-xs font-fashion uppercase tracking-[0.2em] inline-flex items-center gap-3 hover:opacity-90 ${btnRadius}`}
                 >
@@ -1574,8 +1729,9 @@ export function StorefrontEngine({
                 {section.secondaryCtaLabel && (
                   <button
                     type="button"
-                    onClick={() => navigateSectionCta(section.secondaryCtaTarget)}
-                    className={`px-6 py-3.5 text-xs font-fashion uppercase tracking-[0.2em] border ${theme.borderClass} ${theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                    onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                    style={secTextStyle}
+                    className={`px-6 py-3.5 text-xs font-fashion uppercase tracking-[0.2em] border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
                   >
                     {section.secondaryCtaLabel}
                   </button>
@@ -1590,16 +1746,19 @@ export function StorefrontEngine({
       if (theme.heroLayout === 'tech-spec') {
         const flagship = products[0];
         return (
-          <section key={section.id} className={`border-b ${theme.borderClass} ${theme.pageBg}`}>
-            <div className="max-w-7xl mx-auto px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-              <div className="lg:col-span-6 space-y-5">
-                <p className="font-mono-tabular text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: accentColor }}>
-                  {store.name} · Hardware Release
+          <section key={section.id} style={secRootStyle} className={`border-b ${theme.borderClass} ${hasCustomBg ? '' : theme.pageBg}`}>
+            <div className={`${containerMaxClass} mx-auto px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center`}>
+              <div className={`lg:col-span-6 space-y-5 ${copyOrderCls}`}>
+                <p className="font-mono-tabular text-xs uppercase tracking-[0.2em] font-semibold" style={{ color: section.textColor || accentColor }}>
+                  {section.badgeText || `${store.name} · Hardware Release`}
                 </p>
-                <h1 className={`${theme.headingFont} text-4xl lg:text-5xl font-bold ${theme.textPrimary} leading-[1.08] tracking-tight`}>
+                <h1 className={`${theme.headingFont} text-4xl lg:text-5xl font-bold ${hasCustomText ? '' : theme.textPrimary} leading-[1.08] tracking-tight`} style={secTextStyle}>
                   {section.title}
                 </h1>
-                <p className={`text-sm ${theme.textMuted} leading-relaxed max-w-xl ${paraAlignCls}`}>{section.subtitle}</p>
+                {section.subtitle && (
+                  <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed max-w-xl ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {renderSectionBody(section, `max-w-xl ${paraAlignCls}`)}
                 {flagship && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                     {Object.entries(flagship.attributes || {})
@@ -1615,7 +1774,7 @@ export function StorefrontEngine({
                 <div className={`flex flex-wrap gap-3 pt-2 ${flexAlignCls}`}>
                   <button
                     type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
                     style={{ backgroundColor: accentColor, color: accentFg }}
                     className={`px-6 py-3 text-xs font-semibold inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
                   >
@@ -1624,14 +1783,19 @@ export function StorefrontEngine({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSubPage({ kind: 'account' })}
-                    className={`px-5 py-3 text-xs font-medium ${theme.textPrimary} border ${theme.borderClass} hover:opacity-80 ${btnRadius}`}
+                    onClick={() =>
+                      section.secondaryCtaLabel
+                        ? navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)
+                        : setSubPage({ kind: 'account' })
+                    }
+                    style={secTextStyle}
+                    className={`px-5 py-3 text-xs font-medium ${hasCustomText ? '' : theme.textPrimary} border ${theme.borderClass} hover:opacity-80 ${btnRadius}`}
                   >
-                    Enterprise &amp; B2B Quotes
+                    {section.secondaryCtaLabel || 'Enterprise & B2B Quotes'}
                   </button>
                 </div>
               </div>
-              <div className="lg:col-span-6">
+              <div className={`lg:col-span-6 ${imgFirstCls}`}>
                 <div className={`aspect-[16/10] ${theme.surfaceBg} border ${theme.borderClass} overflow-hidden`}>
                   <SafeImage
                     src={section.imageUrl || products[0]?.images[0]}
@@ -1648,23 +1812,38 @@ export function StorefrontEngine({
       // 3. EDITORIAL-WARM (Token-accurate warm storytelling showcase)
       if (theme.heroLayout === 'editorial-warm') {
         return (
-          <section key={section.id} className="max-w-7xl mx-auto px-6 py-12 lg:py-16">
-            <div className={`grid grid-cols-1 lg:grid-cols-12 gap-10 items-center ${theme.surfaceBg} border ${theme.borderClass} rounded-3xl p-6 lg:p-10`}>
-              <div className="lg:col-span-5 space-y-5">
-                <p className="text-xs font-medium tracking-wide" style={{ color: accentColor }}>{store.tagline}</p>
-                <h1 className={`${theme.headingFont} text-4xl lg:text-5xl ${theme.textPrimary} leading-[1.1]`}>{section.title}</h1>
-                <p className={`text-sm ${theme.textMuted} leading-relaxed`}>{section.subtitle}</p>
-                <button
-                  type="button"
-                  onClick={() => setSubPage({ kind: 'catalog' })}
-                  style={{ backgroundColor: primaryColor, color: primaryFg }}
-                  className={`px-6 py-3 text-xs font-medium inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
-                >
-                  {section.ctaLabel || 'Shop the Room'}
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+          <section key={section.id} className={`${containerMaxClass} mx-auto px-6 py-12 lg:py-16`}>
+            <div style={secRootStyle} className={`grid grid-cols-1 lg:grid-cols-12 gap-10 items-center ${hasCustomBg ? '' : theme.surfaceBg} border ${theme.borderClass} rounded-3xl p-6 lg:p-10`}>
+              <div className={`lg:col-span-5 space-y-5 ${copyOrderCls}`}>
+                <p className="text-xs font-medium tracking-wide" style={{ color: section.textColor || accentColor }}>{section.badgeText || store.tagline}</p>
+                <h1 className={`${theme.headingFont} text-4xl lg:text-5xl ${hasCustomText ? '' : theme.textPrimary} leading-[1.1]`} style={secTextStyle}>{section.title}</h1>
+                {section.subtitle && (
+                  <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {renderSectionBody(section, paraAlignCls)}
+                <div className={`flex flex-wrap gap-3 ${flexAlignCls}`}>
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                    style={{ backgroundColor: primaryColor, color: primaryFg }}
+                    className={`px-6 py-3 text-xs font-medium inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
+                  >
+                    {section.ctaLabel || 'Shop the Room'}
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  {section.secondaryCtaLabel && (
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                      style={secTextStyle}
+                      className={`px-5 py-3 text-xs font-medium border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                    >
+                      {section.secondaryCtaLabel}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="lg:col-span-7 aspect-[16/10] rounded-2xl overflow-hidden">
+              <div className={`lg:col-span-7 aspect-[16/10] rounded-2xl overflow-hidden ${imgFirstCls}`}>
                 <SafeImage
                   src={section.imageUrl || products[0]?.images[0]}
                   alt={section.title}
@@ -1679,26 +1858,39 @@ export function StorefrontEngine({
       // 4. RETAIL-BANNER (Token-accurate high-conversion retail banner + value strip)
       if (theme.heroLayout === 'retail-banner') {
         return (
-          <section key={section.id} className={`${theme.surfaceBg} border-b ${theme.borderClass}`}>
-            <div className="max-w-7xl mx-auto px-6 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div className="lg:col-span-6 space-y-4">
-                <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: accentColor }}>{store.name} Direct</p>
-                <h1 className={`${theme.headingFont} text-3xl lg:text-5xl font-bold ${theme.textPrimary} tracking-tight leading-[1.1]`}>
+          <section key={section.id} style={secRootStyle} className={`${hasCustomBg ? '' : theme.surfaceBg} border-b ${theme.borderClass}`}>
+            <div className={`${containerMaxClass} mx-auto px-6 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center`}>
+              <div className={`lg:col-span-6 space-y-4 ${copyOrderCls}`}>
+                <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: section.textColor || accentColor }}>{section.badgeText || `${store.name} Direct`}</p>
+                <h1 className={`${theme.headingFont} text-3xl lg:text-5xl font-bold ${hasCustomText ? '' : theme.textPrimary} tracking-tight leading-[1.1]`} style={secTextStyle}>
                   {section.title}
                 </h1>
-                <p className={`text-sm ${theme.textMuted} leading-relaxed max-w-lg ${paraAlignCls}`}>{section.subtitle}</p>
+                {section.subtitle && (
+                  <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed max-w-lg ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {renderSectionBody(section, `max-w-lg ${paraAlignCls}`)}
                 <div className={`flex flex-wrap gap-3 pt-1 ${flexAlignCls}`}>
                   <button
                     type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
                     style={{ backgroundColor: accentColor, color: accentFg }}
                     className={`px-6 py-3 text-sm font-semibold hover:opacity-90 ${btnRadius}`}
                   >
                     {section.ctaLabel || 'Shop All Products'}
                   </button>
+                  {section.secondaryCtaLabel && (
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                      style={secTextStyle}
+                      className={`px-5 py-3 text-sm font-semibold border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                    >
+                      {section.secondaryCtaLabel}
+                    </button>
+                  )}
                 </div>
               </div>
-              <div className={`lg:col-span-6 aspect-[16/9] rounded-xl overflow-hidden border ${theme.borderClass} ${theme.pageBg}`}>
+              <div className={`lg:col-span-6 aspect-[16/9] rounded-xl overflow-hidden border ${theme.borderClass} ${theme.pageBg} ${imgFirstCls}`}>
                 <SafeImage
                   src={section.imageUrl || products[0]?.images[0]}
                   alt={section.title}
@@ -1707,7 +1899,7 @@ export function StorefrontEngine({
               </div>
             </div>
             <div className={`border-t ${theme.borderClass} ${theme.pageBg}`}>
-              <div className={`max-w-7xl mx-auto px-6 py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs ${theme.textMuted}`}>
+              <div className={`${containerMaxClass} mx-auto px-6 py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs ${theme.textMuted}`}>
                 <div className="flex items-center gap-2">
                   <Truck className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
                   <span>Tracked multi-zone delivery &amp; local studio pickup</span>
@@ -1729,25 +1921,40 @@ export function StorefrontEngine({
       // 5. ARTISAN-MONOGRAPH (Token-accurate double-bordered craft monograph)
       if (theme.heroLayout === 'artisan-monograph') {
         return (
-          <section key={section.id} className="max-w-7xl mx-auto px-6 py-12">
+          <section key={section.id} className={`${containerMaxClass} mx-auto px-6 py-12`}>
             <div className={`border-2 ${theme.borderClass} p-2`}>
-              <div className={`border ${theme.borderClass} ${theme.surfaceBg} p-8 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center`}>
-                <div className="lg:col-span-5 space-y-5">
-                  <p className="font-mono-tabular text-[11px] uppercase tracking-[0.2em]" style={{ color: accentColor }}>
-                    STUDIO MONOGRAPH · SMALL BATCH
+              <div style={secRootStyle} className={`border ${theme.borderClass} ${hasCustomBg ? '' : theme.surfaceBg} p-8 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center`}>
+                <div className={`lg:col-span-5 space-y-5 ${copyOrderCls}`}>
+                  <p className="font-mono-tabular text-[11px] uppercase tracking-[0.2em]" style={{ color: section.textColor || accentColor }}>
+                    {section.badgeText || 'STUDIO MONOGRAPH · SMALL BATCH'}
                   </p>
-                  <h1 className={`${theme.headingFont} text-4xl lg:text-6xl ${theme.textPrimary} leading-[1.05]`}>{section.title}</h1>
-                  <p className={`text-sm ${theme.textMuted} leading-relaxed`}>{section.subtitle}</p>
-                  <button
-                    type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
-                    style={{ backgroundColor: primaryColor, color: primaryFg }}
-                    className={`px-6 py-3 text-xs tracking-[0.15em] uppercase hover:opacity-90 ${btnRadius}`}
-                  >
-                    {section.ctaLabel || 'View Studio Editions'}
-                  </button>
+                  <h1 className={`${theme.headingFont} text-4xl lg:text-6xl ${hasCustomText ? '' : theme.textPrimary} leading-[1.05]`} style={secTextStyle}>{section.title}</h1>
+                  {section.subtitle && (
+                    <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                  )}
+                  {renderSectionBody(section, paraAlignCls)}
+                  <div className={`flex flex-wrap gap-3 ${flexAlignCls}`}>
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                      style={{ backgroundColor: primaryColor, color: primaryFg }}
+                      className={`px-6 py-3 text-xs tracking-[0.15em] uppercase hover:opacity-90 ${btnRadius}`}
+                    >
+                      {section.ctaLabel || 'View Studio Editions'}
+                    </button>
+                    {section.secondaryCtaLabel && (
+                      <button
+                        type="button"
+                        onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                        style={secTextStyle}
+                        className={`px-5 py-3 text-xs tracking-[0.15em] uppercase border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                      >
+                        {section.secondaryCtaLabel}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className={`lg:col-span-7 aspect-[16/10] border ${theme.borderClass} overflow-hidden`}>
+                <div className={`lg:col-span-7 aspect-[16/10] border ${theme.borderClass} overflow-hidden ${imgFirstCls}`}>
                   <SafeImage
                     src={section.imageUrl || products[0]?.images[0]}
                     alt={section.title}
@@ -1763,27 +1970,42 @@ export function StorefrontEngine({
       // 6. HERITAGE-ARCH
       if (theme.heroLayout === 'heritage-arch') {
         return (
-          <section key={section.id} className="max-w-7xl mx-auto px-6 py-12">
+          <section key={section.id} className={`${containerMaxClass} mx-auto px-6 py-12`}>
             <div className={`border-2 ${theme.borderClass} p-3`}>
-              <div className={`${theme.surfaceBg} border ${theme.borderClass} p-8 lg:p-14 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center`}>
-                <div className="lg:col-span-6 space-y-5">
-                  <p className="text-xs font-semibold uppercase tracking-[0.22em]" style={{ color: accentColor }}>
-                    {theme.name} · {store.name}
+              <div style={secRootStyle} className={`${hasCustomBg ? '' : theme.surfaceBg} border ${theme.borderClass} p-8 lg:p-14 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center`}>
+                <div className={`lg:col-span-6 space-y-5 ${copyOrderCls}`}>
+                  <p className="text-xs font-semibold uppercase tracking-[0.22em]" style={{ color: section.textColor || accentColor }}>
+                    {section.badgeText || `${theme.name} · ${store.name}`}
                   </p>
-                  <h1 className={`${theme.headingFont} text-4xl lg:text-6xl ${theme.textPrimary} leading-[1.06]`}>
+                  <h1 className={`${theme.headingFont} text-4xl lg:text-6xl ${hasCustomText ? '' : theme.textPrimary} leading-[1.06]`} style={secTextStyle}>
                     {section.title}
                   </h1>
-                  <p className={`text-sm ${theme.textMuted} leading-relaxed max-w-lg ${paraAlignCls}`}>{section.subtitle}</p>
-                  <button
-                    type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
-                    style={{ backgroundColor: primaryColor, color: primaryFg }}
-                    className={`px-7 py-3 text-xs font-semibold uppercase tracking-[0.18em] hover:opacity-90 ${btnRadius}`}
-                  >
-                    {section.ctaLabel || 'Explore Heritage'}
-                  </button>
+                  {section.subtitle && (
+                    <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed max-w-lg ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                  )}
+                  {renderSectionBody(section, `max-w-lg ${paraAlignCls}`)}
+                  <div className={`flex flex-wrap gap-3 ${flexAlignCls}`}>
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                      style={{ backgroundColor: primaryColor, color: primaryFg }}
+                      className={`px-7 py-3 text-xs font-semibold uppercase tracking-[0.18em] hover:opacity-90 ${btnRadius}`}
+                    >
+                      {section.ctaLabel || 'Explore Heritage'}
+                    </button>
+                    {section.secondaryCtaLabel && (
+                      <button
+                        type="button"
+                        onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                        style={secTextStyle}
+                        className={`px-6 py-3 text-xs font-semibold uppercase tracking-[0.18em] border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                      >
+                        {section.secondaryCtaLabel}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="lg:col-span-6">
+                <div className={`lg:col-span-6 ${imgFirstCls}`}>
                   <div className={`aspect-[4/4] rounded-t-full overflow-hidden border-2 ${theme.borderClass}`}>
                     <SafeImage src={section.imageUrl || products[0]?.images[0]} alt={section.title} className="w-full h-full object-cover" />
                   </div>
@@ -1797,26 +2019,41 @@ export function StorefrontEngine({
       // 7. DARK-SHOWCASE
       if (theme.heroLayout === 'dark-showcase') {
         return (
-          <section key={section.id} className={`border-b ${theme.borderClass} ${theme.pageBg}`}>
-            <div className="max-w-7xl mx-auto px-6 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-              <div className="lg:col-span-6 space-y-5">
-                <p className="text-xs font-mono-tabular uppercase tracking-[0.24em]" style={{ color: accentColor }}>
-                  {theme.name} · Private Collection
+          <section key={section.id} style={secRootStyle} className={`border-b ${theme.borderClass} ${hasCustomBg ? '' : theme.pageBg}`}>
+            <div className={`${containerMaxClass} mx-auto px-6 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center`}>
+              <div className={`lg:col-span-6 space-y-5 ${copyOrderCls}`}>
+                <p className="text-xs font-mono-tabular uppercase tracking-[0.24em]" style={{ color: section.textColor || accentColor }}>
+                  {section.badgeText || `${theme.name} · Private Collection`}
                 </p>
-                <h1 className={`${theme.headingFont} text-4xl lg:text-6xl ${theme.textPrimary} leading-[1.04]`}>
+                <h1 className={`${theme.headingFont} text-4xl lg:text-6xl ${hasCustomText ? '' : theme.textPrimary} leading-[1.04]`} style={secTextStyle}>
                   {section.title}
                 </h1>
-                <p className={`text-sm ${theme.textMuted} leading-relaxed max-w-lg ${paraAlignCls}`}>{section.subtitle}</p>
-                <button
-                  type="button"
-                  onClick={() => setSubPage({ kind: 'catalog' })}
-                  style={{ backgroundColor: accentColor, color: accentFg }}
-                  className={`px-7 py-3 text-xs font-bold uppercase tracking-[0.18em] hover:opacity-90 ${btnRadius}`}
-                >
-                  {section.ctaLabel || 'Discover Collection'}
-                </button>
+                {section.subtitle && (
+                  <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed max-w-lg ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {renderSectionBody(section, `max-w-lg ${paraAlignCls}`)}
+                <div className={`flex flex-wrap gap-3 ${flexAlignCls}`}>
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                    style={{ backgroundColor: accentColor, color: accentFg }}
+                    className={`px-7 py-3 text-xs font-bold uppercase tracking-[0.18em] hover:opacity-90 ${btnRadius}`}
+                  >
+                    {section.ctaLabel || 'Discover Collection'}
+                  </button>
+                  {section.secondaryCtaLabel && (
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                      style={secTextStyle}
+                      className={`px-6 py-3 text-xs font-bold uppercase tracking-[0.18em] border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                    >
+                      {section.secondaryCtaLabel}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="lg:col-span-6">
+              <div className={`lg:col-span-6 ${imgFirstCls}`}>
                 <div className={`aspect-[16/10] border ${theme.borderClass} overflow-hidden`}>
                   <SafeImage src={section.imageUrl || products[0]?.images[0]} alt={section.title} className="w-full h-full object-cover" />
                 </div>
@@ -1829,18 +2066,21 @@ export function StorefrontEngine({
       // 8. CATALOG-B2B
       if (theme.heroLayout === 'catalog-b2b') {
         return (
-          <section key={section.id} className={`${theme.surfaceBg} border-b ${theme.borderClass}`}>
-            <div className="max-w-7xl mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div className="lg:col-span-7 space-y-3">
-                <p className="text-xs font-mono-tabular uppercase tracking-wider font-semibold" style={{ color: accentColor }}>
-                  {store.name} · Wholesale &amp; Direct Procurement
+          <section key={section.id} style={secRootStyle} className={`${hasCustomBg ? '' : theme.surfaceBg} border-b ${theme.borderClass}`}>
+            <div className={`${containerMaxClass} mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center`}>
+              <div className={`lg:col-span-7 space-y-3 ${copyOrderCls}`}>
+                <p className="text-xs font-mono-tabular uppercase tracking-wider font-semibold" style={{ color: section.textColor || accentColor }}>
+                  {section.badgeText || `${store.name} · Wholesale & Direct Procurement`}
                 </p>
-                <h1 className={`${theme.headingFont} text-3xl lg:text-4xl font-bold ${theme.textPrimary}`}>{section.title}</h1>
-                <p className={`text-sm ${theme.textMuted} max-w-2xl ${paraAlignCls}`}>{section.subtitle}</p>
+                <h1 className={`${theme.headingFont} text-3xl lg:text-4xl font-bold ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h1>
+                {section.subtitle && (
+                  <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} max-w-2xl ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {renderSectionBody(section, `max-w-2xl ${paraAlignCls}`)}
                 <div className={`flex flex-wrap gap-3 pt-2 ${flexAlignCls}`}>
                   <button
                     type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
                     style={{ backgroundColor: primaryColor, color: primaryFg }}
                     className={`px-5 py-2.5 text-xs font-semibold hover:opacity-90 ${btnRadius}`}
                   >
@@ -1848,14 +2088,19 @@ export function StorefrontEngine({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSubPage({ kind: 'account' })}
-                    className={`px-5 py-2.5 text-xs font-semibold border ${theme.borderClass} ${theme.textPrimary} ${btnRadius}`}
+                    onClick={() =>
+                      section.secondaryCtaLabel
+                        ? navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)
+                        : setSubPage({ kind: 'account' })
+                    }
+                    style={secTextStyle}
+                    className={`px-5 py-2.5 text-xs font-semibold border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} ${btnRadius}`}
                   >
-                    Request Net-30 Quote
+                    {section.secondaryCtaLabel || 'Request Net-30 Quote'}
                   </button>
                 </div>
               </div>
-              <div data-sf-media="" className={`lg:col-span-5 aspect-[16/9] rounded-lg overflow-hidden border ${theme.borderClass}`}>
+              <div data-sf-media="" className={`lg:col-span-5 aspect-[16/9] rounded-lg overflow-hidden border ${theme.borderClass} ${imgFirstCls}`}>
                 <SafeImage src={section.imageUrl || products[0]?.images[0]} alt={section.title} className="w-full h-full object-cover" />
               </div>
             </div>
@@ -1866,28 +2111,43 @@ export function StorefrontEngine({
       // 9. BOLD-GRID
       if (theme.heroLayout === 'bold-grid') {
         return (
-          <section key={section.id} className="max-w-7xl mx-auto px-6 py-10">
-            <div data-sf-hero-card="" className={`grid grid-cols-1 lg:grid-cols-12 border-2 ${theme.borderClass} ${theme.surfaceBg} overflow-hidden`}>
-              <div className="lg:col-span-6 p-8 lg:p-12 flex flex-col justify-between gap-6">
-                <p className="text-xs font-bold uppercase tracking-[0.2em]" style={{ color: accentColor }}>
-                  {theme.name}
+          <section key={section.id} className={`${containerMaxClass} mx-auto px-6 py-10`}>
+            <div data-sf-hero-card="" style={secRootStyle} className={`grid grid-cols-1 lg:grid-cols-12 border-2 ${theme.borderClass} ${hasCustomBg ? '' : theme.surfaceBg} overflow-hidden`}>
+              <div className={`lg:col-span-6 p-8 lg:p-12 flex flex-col justify-between gap-6 ${copyOrderCls}`}>
+                <p className="text-xs font-bold uppercase tracking-[0.2em]" style={{ color: section.textColor || accentColor }}>
+                  {section.badgeText || theme.name}
                 </p>
                 <div>
-                  <h1 className={`${theme.headingFont} text-4xl lg:text-5xl font-extrabold uppercase ${theme.textPrimary} leading-[1.02]`}>
+                  <h1 className={`${theme.headingFont} text-4xl lg:text-5xl font-extrabold uppercase ${hasCustomText ? '' : theme.textPrimary} leading-[1.02]`} style={secTextStyle}>
                     {section.title}
                   </h1>
-                  <p className={`text-sm ${theme.textMuted} mt-4 leading-relaxed`}>{section.subtitle}</p>
+                  {section.subtitle && (
+                    <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} mt-4 leading-relaxed ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                  )}
+                  {renderSectionBody(section, `mt-3 ${paraAlignCls}`)}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSubPage({ kind: 'catalog' })}
-                  style={{ backgroundColor: primaryColor, color: primaryFg }}
-                  className={`w-fit ${btnAlignCls} px-7 py-3 text-xs font-bold uppercase tracking-wider hover:opacity-90 ${btnRadius}`}
-                >
-                  {section.ctaLabel || 'Shop Drop'}
-                </button>
+                <div className={`flex flex-wrap gap-3 ${flexAlignCls}`}>
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                    style={{ backgroundColor: primaryColor, color: primaryFg }}
+                    className={`w-fit ${btnAlignCls} px-7 py-3 text-xs font-bold uppercase tracking-wider hover:opacity-90 ${btnRadius}`}
+                  >
+                    {section.ctaLabel || 'Shop Drop'}
+                  </button>
+                  {section.secondaryCtaLabel && (
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                      style={secTextStyle}
+                      className={`px-6 py-3 text-xs font-bold uppercase tracking-wider border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                    >
+                      {section.secondaryCtaLabel}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="lg:col-span-6 aspect-[4/3] lg:aspect-auto">
+              <div className={`lg:col-span-6 aspect-[4/3] lg:aspect-auto ${imgFirstCls}`}>
                 <SafeImage src={section.imageUrl || products[0]?.images[0]} alt={section.title} className="w-full h-full object-cover" />
               </div>
             </div>
@@ -1898,26 +2158,31 @@ export function StorefrontEngine({
       // 10. FULL-BLEED-SCRIM (Cinematic campaign banner with WCAG-safe measured dark contrast scrim)
       if (theme.heroLayout === 'full-bleed-scrim') {
         return (
-          <section key={section.id} className={`relative border-b ${theme.borderClass} overflow-hidden min-h-[480px] lg:min-h-[560px] flex items-end`}>
+          <section key={section.id} style={secRootStyle} className={`relative border-b ${theme.borderClass} overflow-hidden min-h-[480px] lg:min-h-[560px] flex items-end`}>
             <SafeImage
               src={section.imageUrl || products[0]?.images[0]}
               alt={section.title}
               className="absolute inset-0 w-full h-full object-cover"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/15" style={section.overlayOpacity !== undefined ? { opacity: section.overlayOpacity / 100 } : undefined} />
-            <div className="relative z-10 max-w-7xl mx-auto w-full px-6 py-14 lg:py-20">
+            <div className={`relative z-10 ${containerMaxClass} mx-auto w-full px-6 py-14 lg:py-20`}>
               <div className={`max-w-2xl space-y-4 ${paraAlignCls}`}>
-                <p className="text-xs font-semibold uppercase tracking-[0.24em] text-white/80">
+                <p className="text-xs font-semibold uppercase tracking-[0.24em] text-white/80" style={secMutedStyle}>
                   {section.badgeText || `${theme.name} · ${store.name}`}
                 </p>
-                <h1 className={`${theme.headingFont} text-4xl lg:text-6xl text-white leading-[1.05]`}>
+                <h1 className={`${theme.headingFont} text-4xl lg:text-6xl text-white leading-[1.05]`} style={secTextStyle}>
                   {section.title}
                 </h1>
-                <p className={`text-sm lg:text-base text-white/85 leading-relaxed max-w-xl ${paraAlignCls}`}>{section.subtitle}</p>
+                {section.subtitle && (
+                  <p className={`text-sm lg:text-base text-white/85 leading-relaxed max-w-xl ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {section.body && (
+                  <p className={`text-sm text-white/80 leading-relaxed whitespace-pre-line max-w-xl ${paraAlignCls}`} style={secMutedStyle}>{section.body}</p>
+                )}
                 <div className={`pt-2 flex flex-wrap gap-3 ${flexAlignCls}`}>
                   <button
                     type="button"
-                    onClick={() => navigateSectionCta(section.ctaTarget)}
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
                     style={{ backgroundColor: accentColor, color: accentFg }}
                     className={`px-7 py-3.5 text-xs font-semibold uppercase tracking-[0.18em] inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
                   >
@@ -1927,7 +2192,7 @@ export function StorefrontEngine({
                   {section.secondaryCtaLabel && (
                     <button
                       type="button"
-                      onClick={() => navigateSectionCta(section.secondaryCtaTarget)}
+                      onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
                       className={`px-6 py-3.5 text-xs font-semibold uppercase tracking-[0.18em] border border-white/40 text-white hover:bg-white/10 ${btnRadius}`}
                     >
                       {section.secondaryCtaLabel}
@@ -1945,22 +2210,25 @@ export function StorefrontEngine({
         const spotA = products[1] ?? products[0];
         const spotB = products[2] ?? products[0];
         return (
-          <section key={section.id} className="max-w-7xl mx-auto px-6 py-10">
+          <section key={section.id} className={`${containerMaxClass} mx-auto px-6 py-10`}>
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-              <div data-sf-hero-card="" className={`lg:col-span-7 ${theme.surfaceBg} border ${theme.borderClass} rounded-2xl p-8 lg:p-10 flex flex-col justify-between gap-6`}>
-                <p className="text-xs font-semibold uppercase tracking-[0.2em]" style={{ color: accentColor }}>
-                  {theme.name} · Featured Drop
+              <div data-sf-hero-card="" style={secRootStyle} className={`lg:col-span-7 ${hasCustomBg ? '' : theme.surfaceBg} border ${theme.borderClass} rounded-2xl p-8 lg:p-10 flex flex-col justify-between gap-6 ${copyOrderCls}`}>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em]" style={{ color: section.textColor || accentColor }}>
+                  {section.badgeText || `${theme.name} · Featured Drop`}
                 </p>
                 <div className="space-y-4">
-                  <h1 className={`${theme.headingFont} text-3xl lg:text-5xl font-bold ${theme.textPrimary} leading-[1.06]`}>
+                  <h1 className={`${theme.headingFont} text-3xl lg:text-5xl font-bold ${hasCustomText ? '' : theme.textPrimary} leading-[1.06]`} style={secTextStyle}>
                     {section.title}
                   </h1>
-                  <p className={`text-sm ${theme.textMuted} leading-relaxed max-w-xl ${paraAlignCls}`}>{section.subtitle}</p>
+                  {section.subtitle && (
+                    <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed max-w-xl ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                  )}
+                  {renderSectionBody(section, `max-w-xl ${paraAlignCls}`)}
                 </div>
                 <div className={`flex flex-wrap items-center gap-3 ${flexAlignCls}`}>
                   <button
                     type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
                     style={{ backgroundColor: primaryColor, color: primaryFg }}
                     className={`px-6 py-3 text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
                   >
@@ -1969,14 +2237,19 @@ export function StorefrontEngine({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
-                    className={`px-5 py-3 text-xs font-semibold border ${theme.borderClass} ${theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                    onClick={() =>
+                      section.secondaryCtaLabel
+                        ? navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)
+                        : setSubPage({ kind: 'catalog' })
+                    }
+                    style={secTextStyle}
+                    className={`px-5 py-3 text-xs font-semibold border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
                   >
-                    {products.length} Live Items
+                    {section.secondaryCtaLabel || `${products.length} Live Items`}
                   </button>
                 </div>
               </div>
-              <div className="lg:col-span-5 grid grid-cols-2 gap-4">
+              <div className={`lg:col-span-5 grid grid-cols-2 gap-4 ${imgFirstCls}`}>
                 <div data-sf-media="" className={`col-span-2 aspect-[16/9] rounded-2xl overflow-hidden border ${theme.borderClass} ${theme.surfaceBg}`}>
                   <SafeImage src={section.imageUrl || products[0]?.images[0]} alt={section.title} className="w-full h-full object-cover" />
                 </div>
@@ -2013,27 +2286,42 @@ export function StorefrontEngine({
       // 12. ASYMMETRIC-OVERLAP (Editorial framed offset panel + portrait art direction)
       if (theme.heroLayout === 'asymmetric-overlap') {
         return (
-          <section key={section.id} className="max-w-7xl mx-auto px-6 py-12 lg:py-16">
+          <section key={section.id} className={`${containerMaxClass} mx-auto px-6 py-12 lg:py-16`}>
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div className={`lg:col-span-6 ${theme.surfaceBg} border ${theme.borderClass} p-8 lg:p-12 space-y-5 relative z-10`}>
-                <p className="text-xs uppercase tracking-[0.22em]" style={{ color: accentColor }}>
-                  {theme.category}
+              <div style={secRootStyle} className={`lg:col-span-6 ${hasCustomBg ? '' : theme.surfaceBg} border ${theme.borderClass} p-8 lg:p-12 space-y-5 relative z-10 ${copyOrderCls}`}>
+                <p className="text-xs uppercase tracking-[0.22em]" style={{ color: section.textColor || accentColor }}>
+                  {section.badgeText || theme.category}
                 </p>
-                <h1 className={`${theme.headingFont} text-4xl lg:text-5xl ${theme.textPrimary} leading-[1.08]`}>
+                <h1 className={`${theme.headingFont} text-4xl lg:text-5xl ${hasCustomText ? '' : theme.textPrimary} leading-[1.08]`} style={secTextStyle}>
                   {section.title}
                 </h1>
-                <p className={`text-sm ${theme.textMuted} leading-relaxed`}>{section.subtitle}</p>
-                <button
-                  type="button"
-                  onClick={() => setSubPage({ kind: 'catalog' })}
-                  style={{ backgroundColor: primaryColor, color: primaryFg }}
-                  className={`px-7 py-3 text-xs font-semibold uppercase tracking-[0.16em] inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
-                >
-                  {section.ctaLabel || 'Explore Edit'}
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                {section.subtitle && (
+                  <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {renderSectionBody(section, paraAlignCls)}
+                <div className={`flex flex-wrap gap-3 ${flexAlignCls}`}>
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                    style={{ backgroundColor: primaryColor, color: primaryFg }}
+                    className={`px-7 py-3 text-xs font-semibold uppercase tracking-[0.16em] inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
+                  >
+                    {section.ctaLabel || 'Explore Edit'}
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  {section.secondaryCtaLabel && (
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                      style={secTextStyle}
+                      className={`px-6 py-3 text-xs font-semibold uppercase tracking-[0.16em] border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                    >
+                      {section.secondaryCtaLabel}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="lg:col-span-6 grid grid-cols-12 gap-4 items-end">
+              <div className={`lg:col-span-6 grid grid-cols-12 gap-4 items-end ${imgFirstCls}`}>
                 <div className={`col-span-8 aspect-[3/4] overflow-hidden border ${theme.borderClass} ${theme.surfaceBg}`}>
                   <SafeImage src={section.imageUrl || products[0]?.images[0]} alt={section.title} className="w-full h-full object-cover" />
                 </div>
@@ -2049,28 +2337,43 @@ export function StorefrontEngine({
       // 13. MINIMAL-TYPO (Typography-first Swiss / Zen architectural banner)
       if (theme.heroLayout === 'minimal-typo') {
         return (
-          <section key={section.id} className={`border-b ${theme.borderClass}`}>
-            <div className="max-w-7xl mx-auto px-6 py-12 lg:py-16 space-y-8">
+          <section key={section.id} style={secRootStyle} className={`border-b ${theme.borderClass} ${hasCustomBg ? '' : theme.pageBg}`}>
+            <div className={`${containerMaxClass} mx-auto px-6 py-12 lg:py-16 space-y-8`}>
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
                 <div className="lg:col-span-8">
-                  <p className="text-xs font-mono-tabular uppercase tracking-[0.22em] mb-3" style={{ color: accentColor }}>
-                    {store.name} · {theme.category}
+                  <p className="text-xs font-mono-tabular uppercase tracking-[0.22em] mb-3" style={{ color: section.textColor || accentColor }}>
+                    {section.badgeText || `${store.name} · ${theme.category}`}
                   </p>
-                  <h1 className={`${theme.headingFont} text-4xl lg:text-6xl ${theme.textPrimary} leading-[1.03] tracking-tight`}>
+                  <h1 className={`${theme.headingFont} text-4xl lg:text-6xl ${hasCustomText ? '' : theme.textPrimary} leading-[1.03] tracking-tight`} style={secTextStyle}>
                     {section.title}
                   </h1>
                 </div>
                 <div className="lg:col-span-4 space-y-4">
-                  <p className={`text-sm ${theme.textMuted} leading-relaxed`}>{section.subtitle}</p>
-                  <button
-                    type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
-                    style={{ backgroundColor: primaryColor, color: primaryFg }}
-                    className={`px-6 py-3 text-xs font-semibold uppercase tracking-[0.18em] inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
-                  >
-                    {section.ctaLabel || 'View Index'}
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
+                  {section.subtitle && (
+                    <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                  )}
+                  {renderSectionBody(section, paraAlignCls)}
+                  <div className={`flex flex-wrap gap-3 ${flexAlignCls}`}>
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                      style={{ backgroundColor: primaryColor, color: primaryFg }}
+                      className={`px-6 py-3 text-xs font-semibold uppercase tracking-[0.18em] inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
+                    >
+                      {section.ctaLabel || 'View Index'}
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    {section.secondaryCtaLabel && (
+                      <button
+                        type="button"
+                        onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                        style={secTextStyle}
+                        className={`px-5 py-3 text-xs font-semibold uppercase tracking-[0.18em] border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                      >
+                        {section.secondaryCtaLabel}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
               <div className={`aspect-[21/8] w-full overflow-hidden border ${theme.borderClass} ${theme.surfaceBg}`}>
@@ -2084,29 +2387,42 @@ export function StorefrontEngine({
       // 14. SPLIT-REVERSED (Media-left + elevated color-grounded content right)
       if (theme.heroLayout === 'split-reversed') {
         return (
-          <section key={section.id} className={`border-b ${theme.borderClass} ${theme.surfaceBg}`}>
-            <div className="max-w-7xl mx-auto px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-              <div className={`lg:col-span-6 aspect-[4/3] overflow-hidden rounded-2xl border ${theme.borderClass}`}>
+          <section key={section.id} style={secRootStyle} className={`border-b ${theme.borderClass} ${hasCustomBg ? '' : theme.surfaceBg}`}>
+            <div className={`${containerMaxClass} mx-auto px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center`}>
+              <div className={`lg:col-span-6 aspect-[4/3] overflow-hidden rounded-2xl border ${theme.borderClass} ${imgFirstCls}`}>
                 <SafeImage src={section.imageUrl || products[0]?.images[0]} alt={section.title} className="w-full h-full object-cover" />
               </div>
-              <div className="lg:col-span-6 space-y-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.2em]" style={{ color: accentColor }}>
-                  {theme.name} · Direct Craft
+              <div className={`lg:col-span-6 space-y-5 ${copyOrderCls}`}>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em]" style={{ color: section.textColor || accentColor }}>
+                  {section.badgeText || `${theme.name} · Direct Craft`}
                 </p>
-                <h1 className={`${theme.headingFont} text-3xl lg:text-5xl ${theme.textPrimary} leading-[1.08]`}>
+                <h1 className={`${theme.headingFont} text-3xl lg:text-5xl ${hasCustomText ? '' : theme.textPrimary} leading-[1.08]`} style={secTextStyle}>
                   {section.title}
                 </h1>
-                <p className={`text-sm ${theme.textMuted} leading-relaxed max-w-lg ${paraAlignCls}`}>{section.subtitle}</p>
+                {section.subtitle && (
+                  <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed max-w-lg ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                )}
+                {renderSectionBody(section, `max-w-lg ${paraAlignCls}`)}
                 <div className={`flex flex-wrap gap-3 pt-1 ${flexAlignCls}`}>
                   <button
                     type="button"
-                    onClick={() => setSubPage({ kind: 'catalog' })}
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
                     style={{ backgroundColor: primaryColor, color: primaryFg }}
                     className={`px-6 py-3 text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-2 hover:opacity-90 ${btnRadius}`}
                   >
                     {section.ctaLabel || 'Browse Catalog'}
                     <ArrowRight className="w-4 h-4" />
                   </button>
+                  {section.secondaryCtaLabel && (
+                    <button
+                      type="button"
+                      onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                      style={secTextStyle}
+                      className={`px-5 py-3 text-xs font-semibold uppercase tracking-wider border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                    >
+                      {section.secondaryCtaLabel}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2117,29 +2433,42 @@ export function StorefrontEngine({
       // 15. MARKETPLACE-STRIP (High-velocity retail hero + live inline department jump bar)
       if (theme.heroLayout === 'marketplace-strip') {
         return (
-          <section key={section.id} className={`${theme.surfaceBg} border-b ${theme.borderClass}`}>
-            <div className="max-w-7xl mx-auto px-6 py-8 lg:py-12 space-y-6">
+          <section key={section.id} style={secRootStyle} className={`${hasCustomBg ? '' : theme.surfaceBg} border-b ${theme.borderClass}`}>
+            <div className={`${containerMaxClass} mx-auto px-6 py-8 lg:py-12 space-y-6`}>
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-7 space-y-4">
-                  <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accentColor }}>
-                    {store.name} · Instant Dispatch
+                <div className={`lg:col-span-7 space-y-4 ${copyOrderCls}`}>
+                  <p className="text-xs font-bold uppercase tracking-wider" style={{ color: section.textColor || accentColor }}>
+                    {section.badgeText || `${store.name} · Instant Dispatch`}
                   </p>
-                  <h1 className={`${theme.headingFont} text-3xl lg:text-5xl font-bold ${theme.textPrimary} leading-[1.08]`}>
+                  <h1 className={`${theme.headingFont} text-3xl lg:text-5xl font-bold ${hasCustomText ? '' : theme.textPrimary} leading-[1.08]`} style={secTextStyle}>
                     {section.title}
                   </h1>
-                  <p className={`text-sm ${theme.textMuted} max-w-xl leading-relaxed ${paraAlignCls}`}>{section.subtitle}</p>
+                  {section.subtitle && (
+                    <p className={`text-sm ${hasCustomText ? '' : theme.textMuted} max-w-xl leading-relaxed ${paraAlignCls}`} style={secMutedStyle}>{section.subtitle}</p>
+                  )}
+                  {renderSectionBody(section, `max-w-xl ${paraAlignCls}`)}
                   <div className={`flex flex-wrap gap-3 pt-1 ${flexAlignCls}`}>
                     <button
                       type="button"
-                      onClick={() => setSubPage({ kind: 'catalog' })}
+                      onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
                       style={{ backgroundColor: accentColor, color: accentFg }}
                       className={`px-6 py-3 text-xs font-bold uppercase tracking-wider hover:opacity-90 ${btnRadius}`}
                     >
                       {section.ctaLabel || 'Shop Departments'}
                     </button>
+                    {section.secondaryCtaLabel && (
+                      <button
+                        type="button"
+                        onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                        style={secTextStyle}
+                        className={`px-5 py-3 text-xs font-bold uppercase tracking-wider border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                      >
+                        {section.secondaryCtaLabel}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className={`lg:col-span-5 aspect-[16/10] rounded-xl overflow-hidden border ${theme.borderClass}`}>
+                <div className={`lg:col-span-5 aspect-[16/10] rounded-xl overflow-hidden border ${theme.borderClass} ${imgFirstCls}`}>
                   <SafeImage src={section.imageUrl || products[0]?.images[0]} alt={section.title} className="w-full h-full object-cover" />
                 </div>
               </div>
@@ -2168,21 +2497,36 @@ export function StorefrontEngine({
 
       // 16. GALLERY — Centered Architectural Hero (Minimal Luxury, Nordic Form, etc.)
       return (
-        <section key={section.id} className="max-w-7xl mx-auto px-6 pt-10 pb-16">
+        <section key={section.id} style={secRootStyle} className={`${containerMaxClass} mx-auto px-6 pt-10 pb-16`}>
           <div className={`${align === 'left' ? 'text-left mr-auto' : align === 'right' ? 'text-right ml-auto' : 'text-center mx-auto'} max-w-2xl mb-10`}>
-            <p className="text-[11px] uppercase tracking-[0.26em] mb-3" style={{ color: accentColor }}>{store.tagline}</p>
-            <h1 className={`${theme.headingFont} text-5xl lg:text-6xl ${theme.textPrimary} leading-[1.06] font-normal`}>
+            <p className="text-[11px] uppercase tracking-[0.26em] mb-3" style={{ color: section.textColor || accentColor }}>{section.badgeText || store.tagline}</p>
+            <h1 className={`${theme.headingFont} text-5xl lg:text-6xl ${hasCustomText ? '' : theme.textPrimary} leading-[1.06] font-normal`} style={secTextStyle}>
               {section.title}
             </h1>
-            <p className={`mt-4 text-sm ${theme.textMuted} leading-relaxed`}>{section.subtitle}</p>
-            <button
-              type="button"
-              onClick={() => setSubPage({ kind: 'catalog' })}
-              style={{ backgroundColor: primaryColor, color: primaryFg }}
-              className={`mt-7 px-8 py-3 text-xs uppercase tracking-[0.2em] hover:opacity-90 ${btnRadius}`}
-            >
-              {section.ctaLabel || 'Explore Collection'}
-            </button>
+            {section.subtitle && (
+              <p className={`mt-4 text-sm ${hasCustomText ? '' : theme.textMuted} leading-relaxed`} style={secMutedStyle}>{section.subtitle}</p>
+            )}
+            {renderSectionBody(section, `mt-3 ${paraAlignCls}`)}
+            <div className={`mt-7 flex flex-wrap gap-3 ${align === 'left' ? 'justify-start' : align === 'right' ? 'justify-end' : 'justify-center'}`}>
+              <button
+                type="button"
+                onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                style={{ backgroundColor: primaryColor, color: primaryFg }}
+                className={`px-8 py-3 text-xs uppercase tracking-[0.2em] hover:opacity-90 ${btnRadius}`}
+              >
+                {section.ctaLabel || 'Explore Collection'}
+              </button>
+              {section.secondaryCtaLabel && (
+                <button
+                  type="button"
+                  onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                  style={secTextStyle}
+                  className={`px-6 py-3 text-xs uppercase tracking-[0.2em] border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                >
+                  {section.secondaryCtaLabel}
+                </button>
+              )}
+            </div>
           </div>
           <div data-sf-media="" className={`aspect-[16/8] w-full overflow-hidden ${theme.surfaceBg}`}>
             <SafeImage
@@ -2196,7 +2540,8 @@ export function StorefrontEngine({
     }
 
     if (section.type === 'featured-products') {
-      const showcase = products.slice(0, 6);
+      const effectiveCols = section.columns ?? (!previewThemeOverride ? effectiveThemeConfig?.gridColumns : undefined) ?? 3;
+      const showcase = products.slice(0, effectiveCols === 4 ? 8 : 6);
       const headerLayoutCls =
         align === 'center'
           ? 'flex flex-col items-center text-center gap-3 mb-10'
@@ -2204,21 +2549,35 @@ export function StorefrontEngine({
             ? 'flex flex-col items-end text-right gap-3 mb-10'
             : 'flex flex-wrap items-end justify-between gap-4 mb-10';
       return (
-        <section key={section.id} className="max-w-7xl mx-auto px-6 py-14">
+        <section key={section.id} style={secRootStyle} className={`${containerMaxClass} mx-auto px-6 py-14`}>
           <div className={headerLayoutCls}>
             <div>
               {renderSectionBadge(section)}
-              <h2 className={`${theme.headingFont} text-3xl lg:text-4xl ${theme.textPrimary}`}>{section.title}</h2>
-              {section.subtitle && <p className={`text-sm mt-1.5 ${theme.textMuted}`}>{section.subtitle}</p>}
+              <h2 className={`${theme.headingFont} text-3xl lg:text-4xl ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>
+              {section.subtitle && <p className={`text-sm mt-1.5 ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+              {renderSectionBody(section, `mt-2 max-w-2xl ${paraAlignCls}`)}
             </div>
-            <button
-              type="button"
-              onClick={() => navigateSectionCta(section.ctaTarget)}
-              className={`text-xs uppercase tracking-[0.16em] inline-flex items-center gap-1.5 ${theme.textPrimary} hover:opacity-75`}
-            >
-              {section.ctaLabel || 'View All'}
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
+            <div className={`flex flex-wrap items-center gap-3 ${flexAlignCls}`}>
+              <button
+                type="button"
+                onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                style={secTextStyle}
+                className={`text-xs uppercase tracking-[0.16em] inline-flex items-center gap-1.5 ${hasCustomText ? '' : theme.textPrimary} hover:opacity-75`}
+              >
+                {section.ctaLabel || 'View All'}
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              {section.secondaryCtaLabel && (
+                <button
+                  type="button"
+                  onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                  style={secTextStyle}
+                  className={`px-3.5 py-1.5 text-xs border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                >
+                  {section.secondaryCtaLabel}
+                </button>
+              )}
+            </div>
           </div>
           <div className={`grid text-left ${resolveGridCols(section.columns)}`}>{showcase.map((p, idx) => renderProductCard(p, idx))}</div>
         </section>
@@ -2226,20 +2585,15 @@ export function StorefrontEngine({
     }
 
     if (section.type === 'collection-grid') {
-      const cols = section.columns ?? (!previewThemeOverride ? effectiveThemeConfig?.gridColumns : undefined) ?? 4;
-      const collectionGridCls =
-        cols === 2
-          ? 'grid-cols-1 sm:grid-cols-2 gap-5'
-          : cols === 3
-            ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5'
-            : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5';
+      const effectiveCols = section.columns ?? (!previewThemeOverride ? effectiveThemeConfig?.gridColumns : undefined) ?? 4;
       return (
-        <section key={section.id} className={`border-y ${theme.borderClass} py-14`}>
-          <div className="max-w-7xl mx-auto px-6">
+        <section key={section.id} style={secRootStyle} className={`border-y ${theme.borderClass} py-14`}>
+          <div className={`${containerMaxClass} mx-auto px-6`}>
             {renderSectionBadge(section)}
-            <h2 className={`${theme.headingFont} text-2xl lg:text-3xl ${theme.textPrimary}`}>{section.title}</h2>
-            {section.subtitle && <p className={`text-sm mt-1 ${theme.textMuted}`}>{section.subtitle}</p>}
-            <div className={`mt-8 grid ${collectionGridCls}`}>
+            <h2 className={`${theme.headingFont} text-2xl lg:text-3xl ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>
+            {section.subtitle && <p className={`text-sm mt-1 ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+            {renderSectionBody(section, `mt-2 max-w-2xl ${paraAlignCls}`)}
+            <div className={`mt-8 grid text-left ${resolveGridCols(effectiveCols)}`}>
               {categories.map((cat) => {
                 const count = products.filter((p) => p.categoryId === cat.id).length;
                 return (
@@ -2271,7 +2625,7 @@ export function StorefrontEngine({
       const storyImgCls = section.imagePosition === 'right' ? 'lg:order-2' : '';
       const storyCopyCls = section.imagePosition === 'right' ? 'lg:order-1' : '';
       return (
-        <section key={section.id} className="max-w-7xl mx-auto px-6 py-16">
+        <section key={section.id} style={secRootStyle} className={`${containerMaxClass} mx-auto px-6 py-16`}>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div data-sf-media="" className={`lg:col-span-6 aspect-[4/3] overflow-hidden border ${theme.borderClass} ${storyImgCls}`}>
               <SafeImage
@@ -2282,21 +2636,36 @@ export function StorefrontEngine({
             </div>
             <div className={`lg:col-span-6 space-y-4 ${storyCopyCls}`}>
               {renderSectionBadge(section)}
-              <p className={`text-xs uppercase tracking-[0.2em] ${theme.textMuted}`}>{section.subtitle}</p>
-              <h2 className={`${theme.headingFont} text-3xl lg:text-4xl ${theme.textPrimary}`}>{section.title}</h2>
-              <p className={`text-sm leading-relaxed ${theme.textMuted}`}>{section.body}</p>
-              {(section.ctaLabel || cmsPages[0]) && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigateSectionCta(section.ctaTarget || (cmsPages[0] ? `cms:${cmsPages[0].slug}` : 'catalog'))
-                  }
-                  className={`pt-2 text-xs uppercase tracking-[0.16em] inline-flex items-center gap-2 ${theme.textPrimary} underline underline-offset-4`}
-                >
-                  {section.ctaLabel || 'Read Story'}
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+              {section.subtitle && (
+                <p className={`text-xs uppercase tracking-[0.2em] ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>
               )}
+              <h2 className={`${theme.headingFont} text-3xl lg:text-4xl ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>
+              {renderSectionBody(section, paraAlignCls)}
+              <div className={`pt-2 flex flex-wrap items-center gap-4 ${flexAlignCls}`}>
+                {(section.ctaLabel || cmsPages[0]) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateSectionCta(section.ctaTarget || (cmsPages[0] ? `cms:${cmsPages[0].slug}` : 'catalog'), section.ctaLinkRef)
+                    }
+                    style={secTextStyle}
+                    className={`text-xs uppercase tracking-[0.16em] inline-flex items-center gap-2 ${hasCustomText ? '' : theme.textPrimary} underline underline-offset-4`}
+                  >
+                    {section.ctaLabel || 'Read Story'}
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {section.secondaryCtaLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                    style={secTextStyle}
+                    className={`px-4 py-2 text-xs border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+                  >
+                    {section.secondaryCtaLabel}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </section>
@@ -2320,19 +2689,15 @@ export function StorefrontEngine({
               role: 'Procurement Lead, Meridian Studio',
             },
           ];
-      const tCols = section.columns ?? 2;
-      const testimonialGridCls =
-        tCols === 4
-          ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6'
-          : tCols === 3
-            ? 'grid-cols-1 md:grid-cols-3 gap-6'
-            : 'grid-cols-1 md:grid-cols-2 gap-6';
+      const tCols = section.columns ?? (!previewThemeOverride ? effectiveThemeConfig?.gridColumns : undefined) ?? 2;
       return (
-        <section key={section.id} className={`border-t ${theme.borderClass} py-14`}>
-          <div className="max-w-7xl mx-auto px-6">
+        <section key={section.id} style={secRootStyle} className={`border-t ${theme.borderClass} py-14`}>
+          <div className={`${containerMaxClass} mx-auto px-6`}>
             {renderSectionBadge(section)}
-            <h2 className={`${theme.headingFont} text-2xl lg:text-3xl ${theme.textPrimary} mb-8`}>{section.title}</h2>
-            <div className={`grid text-left ${testimonialGridCls}`}>
+            <h2 className={`${theme.headingFont} text-2xl lg:text-3xl ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>
+            {section.subtitle && <p className={`text-sm mt-1.5 ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+            {renderSectionBody(section, `mt-2 max-w-2xl ${paraAlignCls}`)}
+            <div className={`mt-8 grid text-left ${resolveGridCols(tCols)}`}>
               {items.map((it, idx) => (
                 <blockquote key={idx} className={`p-6 border ${theme.borderClass} ${theme.surfaceBg}`}>
                   <p className={`text-sm leading-relaxed ${theme.textPrimary}`}>“{it.quote}”</p>
@@ -2350,27 +2715,42 @@ export function StorefrontEngine({
     if (section.type === 'promo-banner' || section.type === 'custom-notice') {
       const promoLayoutCls =
         align === 'center'
-          ? 'max-w-7xl mx-auto px-6 flex flex-col items-center text-center gap-4'
+          ? `${containerMaxClass} mx-auto px-6 flex flex-col items-center text-center gap-4`
           : align === 'right'
-            ? 'max-w-7xl mx-auto px-6 flex flex-col items-end text-right gap-4'
-            : 'max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4';
+            ? `${containerMaxClass} mx-auto px-6 flex flex-col items-end text-right gap-4`
+            : `${containerMaxClass} mx-auto px-6 flex flex-wrap items-center justify-between gap-4`;
       return (
-        <section key={section.id} className={`border-y ${theme.borderClass} ${theme.surfaceBg} py-6`}>
+        <section key={section.id} style={secRootStyle} className={`border-y ${theme.borderClass} ${hasCustomBg ? '' : theme.surfaceBg} py-6`}>
           <div className={promoLayoutCls}>
             <div>
               {renderSectionBadge(section)}
-              <p className={`${theme.headingFont} text-lg ${theme.textPrimary}`}>{section.title}</p>
-              <p className={`text-xs ${theme.textMuted}`}>{section.subtitle || section.body}</p>
+              <p className={`${theme.headingFont} text-lg ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</p>
+              {section.subtitle && <p className={`text-xs ${hasCustomText ? '' : theme.textMuted} mt-0.5`} style={secMutedStyle}>{section.subtitle}</p>}
+              {renderSectionBody(section, `mt-1.5 text-xs ${paraAlignCls}`)}
             </div>
-            {section.ctaLabel && (
-              <button
-                type="button"
-                onClick={() => navigateSectionCta(section.ctaTarget)}
-                style={{ backgroundColor: accentColor, color: accentFg }}
-                className={`px-4 py-2 text-xs font-medium ${btnRadius}`}
-              >
-                {section.ctaLabel}
-              </button>
+            {(section.ctaLabel || section.secondaryCtaLabel) && (
+              <div className={`flex flex-wrap gap-2 ${flexAlignCls}`}>
+                {section.ctaLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                    style={{ backgroundColor: accentColor, color: accentFg }}
+                    className={`px-4 py-2 text-xs font-medium ${btnRadius}`}
+                  >
+                    {section.ctaLabel}
+                  </button>
+                )}
+                {section.secondaryCtaLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                    style={secTextStyle}
+                    className={`px-4 py-2 text-xs font-medium border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} ${btnRadius}`}
+                  >
+                    {section.secondaryCtaLabel}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </section>
@@ -2386,10 +2766,12 @@ export function StorefrontEngine({
             : 'max-w-2xl mx-auto px-6 text-center space-y-3';
       const nlFormAlignCls = align === 'left' ? 'mr-auto' : align === 'right' ? 'ml-auto' : 'mx-auto';
       return (
-        <section key={section.id} className={`border-t ${theme.borderClass} py-14`}>
+        <section key={section.id} style={secRootStyle} className={`border-t ${theme.borderClass} py-14`}>
           <div className={nlAlignCls}>
-            <h2 className={`${theme.headingFont} text-2xl lg:text-3xl ${theme.textPrimary}`}>{section.title}</h2>
-            <p className={`text-sm ${theme.textMuted}`}>{section.subtitle}</p>
+            {renderSectionBadge(section)}
+            <h2 className={`${theme.headingFont} text-2xl lg:text-3xl ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>
+            {section.subtitle && <p className={`text-sm ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+            {renderSectionBody(section, paraAlignCls)}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -2420,6 +2802,236 @@ export function StorefrontEngine({
       );
     }
 
+    if (section.type === 'finder-bar') {
+      return (
+        <section key={section.id} style={secRootStyle} className={`${containerMaxClass} mx-auto px-6 py-8`}>
+          {(section.badgeText || section.title || section.subtitle || section.body) && (
+            <div className="mb-4 space-y-1">
+              {renderSectionBadge(section)}
+              {section.title && <h2 className={`${theme.headingFont} text-xl lg:text-2xl ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>}
+              {section.subtitle && <p className={`text-sm ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+              {renderSectionBody(section, paraAlignCls)}
+            </div>
+          )}
+          <CompatibilityFinderBar
+            industryConfig={industryConfig}
+            compatFilter={compatFilter}
+            onChangeCompatFilter={(next) => {
+              setCompatFilter(next);
+              if (next.make || next.model || next.year) setSubPage({ kind: 'catalog' });
+            }}
+            compatOptions={compatOptions}
+            borderClass={theme.borderClass}
+            accentColor={accentColor}
+            btnRadius={btnRadius}
+          />
+        </section>
+      );
+    }
+
+    if (section.type === 'gallery') {
+      const effectiveCols = section.columns ?? (!previewThemeOverride ? effectiveThemeConfig?.gridColumns : undefined) ?? 3;
+      const galleryItems: Array<{
+        title: string;
+        subtitle?: string;
+        image?: string;
+        target?: string;
+        linkRef?: LinkTargetRef;
+        productId?: string;
+      }> = section.items?.length
+        ? section.items.map((it) => ({
+            title: it.title,
+            subtitle: it.subtitle || it.quote,
+            image: it.image,
+            target: it.target,
+            linkRef: it.linkRef,
+          }))
+        : products.slice(0, effectiveCols * 2).map((p) => ({
+            title: p.title,
+            subtitle: formatMoney(p.price),
+            image: p.images[0],
+            productId: p.id,
+          }));
+      return (
+        <section key={section.id} style={secRootStyle} className={`${containerMaxClass} mx-auto px-6 py-12 border-t ${theme.borderClass}`}>
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              {renderSectionBadge(section)}
+              <h2 className={`${theme.headingFont} text-2xl lg:text-3xl ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>
+              {section.subtitle && <p className={`text-sm mt-1 ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+              {renderSectionBody(section, `mt-2 max-w-2xl ${paraAlignCls}`)}
+            </div>
+            {(section.ctaLabel || section.secondaryCtaLabel) && (
+              <div className={`flex flex-wrap gap-2 ${flexAlignCls}`}>
+                {section.ctaLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                    style={{ backgroundColor: accentColor, color: accentFg }}
+                    className={`px-4 py-2 text-xs font-semibold ${btnRadius}`}
+                  >
+                    {section.ctaLabel}
+                  </button>
+                )}
+                {section.secondaryCtaLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                    style={secTextStyle}
+                    className={`px-4 py-2 text-xs font-semibold border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} ${btnRadius}`}
+                  >
+                    {section.secondaryCtaLabel}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <div className={`grid text-left ${resolveGridCols(effectiveCols)}`}>
+            {galleryItems.map((item, idx) => {
+              const linkedProd = item.productId ? products.find((p) => p.id === item.productId) : products[idx];
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => {
+                    if (item.target || item.linkRef) {
+                      navigateSectionCta(item.target, item.linkRef);
+                    } else if (linkedProd) {
+                      openProduct(linkedProd);
+                    }
+                  }}
+                  className={`group text-left border ${theme.borderClass} ${theme.surfaceBg} overflow-hidden flex flex-col hover:opacity-95 transition ${btnRadius}`}
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden">
+                    <SafeImage
+                      src={item.image || section.imageUrl || linkedProd?.images[0]}
+                      alt={item.title}
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                  </div>
+                  <div className="p-3.5">
+                    <p className={`${theme.headingFont} text-sm font-semibold ${theme.textPrimary} line-clamp-1`}>{item.title}</p>
+                    {item.subtitle && (
+                      <p className={`text-xs mt-1 ${theme.textMuted} line-clamp-2`}>{item.subtitle}</p>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      );
+    }
+
+    if (section.type === 'shop-the-look' || section.type === 'maker-provenance' || section.type === 'specs-spotlight' || section.type === 'comparison-matrix') {
+      const effectiveCols = section.columns ?? (!previewThemeOverride ? effectiveThemeConfig?.gridColumns : undefined) ?? 3;
+      const spotlightProds = products.slice(0, effectiveCols);
+      return (
+        <section key={section.id} style={secRootStyle} className={`${containerMaxClass} mx-auto px-6 py-12 border-t ${theme.borderClass}`}>
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              {renderSectionBadge(section)}
+              <h2 className={`${theme.headingFont} text-2xl lg:text-3xl ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>
+              {section.subtitle && <p className={`text-sm mt-1 ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+              {renderSectionBody(section, `mt-2 max-w-2xl ${paraAlignCls}`)}
+            </div>
+            {(section.ctaLabel || section.secondaryCtaLabel) && (
+              <div className={`flex flex-wrap gap-2 ${flexAlignCls}`}>
+                {section.ctaLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.ctaTarget, section.ctaLinkRef)}
+                    style={secTextStyle}
+                    className={`px-4 py-2 text-xs font-semibold border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} ${btnRadius}`}
+                  >
+                    {section.ctaLabel}
+                  </button>
+                )}
+                {section.secondaryCtaLabel && (
+                  <button
+                    type="button"
+                    onClick={() => navigateSectionCta(section.secondaryCtaTarget, section.secondaryCtaLinkRef)}
+                    style={secTextStyle}
+                    className={`px-4 py-2 text-xs font-semibold border ${theme.borderClass} ${hasCustomText ? '' : theme.textPrimary} ${btnRadius}`}
+                  >
+                    {section.secondaryCtaLabel}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {section.type === 'comparison-matrix' ? (
+            <div className="overflow-x-auto border border-current/10 rounded-lg">
+              <table className="w-full text-xs">
+                <thead className="bg-black/[0.03] dark:bg-white/[0.03] border-b border-current/10">
+                  <tr>
+                    <th className="p-3 text-left">Specification</th>
+                    {spotlightProds.map((p) => (
+                      <th key={p.id} className="p-3 text-left font-semibold">
+                        <button type="button" onClick={() => openProduct(p)} className="hover:underline">{p.title}</button>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-current/10">
+                  <tr>
+                    <td className={`p-3 ${theme.textMuted}`}>Price</td>
+                    {spotlightProds.map((p) => (
+                      <td key={p.id} className="p-3 font-mono-tabular font-semibold">{formatMoney(p.price)}</td>
+                    ))}
+                  </tr>
+                  {(industryConfig?.attributeDefinitions ?? []).filter((a) => a.enabled && a.showOnPdp).slice(0, 6).map((attr) => (
+                    <tr key={attr.key}>
+                      <td className={`p-3 ${theme.textMuted}`}>{attr.label}</td>
+                      {spotlightProds.map((p) => (
+                        <td key={p.id} className="p-3 font-mono-tabular">{p.attributes?.[attr.key] || '—'}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className={`grid text-left ${resolveGridCols(effectiveCols)}`}>{spotlightProds.map((p, idx) => renderProductCard(p, idx))}</div>
+          )}
+        </section>
+      );
+    }
+
+    if (section.type === 'faq-accordion') {
+      return (
+        <section key={section.id} style={secRootStyle} className={`${containerMaxClass} mx-auto px-6 py-12 border-t ${theme.borderClass}`}>
+          {renderSectionBadge(section)}
+          <h2 className={`${theme.headingFont} text-2xl mb-2 ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>
+          {section.subtitle && <p className={`text-sm mb-3 ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+          {renderSectionBody(section, `mb-5 max-w-2xl ${paraAlignCls}`)}
+          <div className="space-y-2.5 text-left">
+            {(section.items ?? []).map((it, idx) => (
+              <details key={idx} className={`p-4 border ${theme.borderClass} ${theme.surfaceBg} ${btnRadius}`}>
+                <summary className="text-sm font-semibold cursor-pointer">{it.title}</summary>
+                <p className={`text-xs mt-2 leading-relaxed ${theme.textMuted}`}>{it.quote || it.subtitle || section.body}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+      );
+    }
+
+    if (section.type === 'rich-html') {
+      return (
+        <section key={section.id} style={secRootStyle} className={`${containerMaxClass} mx-auto px-6 py-10`}>
+          {renderSectionBadge(section)}
+          {section.title && <h2 className={`${theme.headingFont} text-2xl mb-2 ${hasCustomText ? '' : theme.textPrimary}`} style={secTextStyle}>{section.title}</h2>}
+          {section.subtitle && <p className={`text-sm mb-3 ${hasCustomText ? '' : theme.textMuted}`} style={secMutedStyle}>{section.subtitle}</p>}
+          <div
+            className={`prose prose-sm max-w-none ${hasCustomText ? '' : theme.textMuted}`}
+            style={secMutedStyle}
+            dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(section.htmlContent || section.body || '') }}
+          />
+        </section>
+      );
+    }
+
     return null;
   };
 
@@ -2436,32 +3048,54 @@ export function StorefrontEngine({
   const brandLabel = effectiveThemeConfig.logoText || store.name;
   const baseFontSizePx = effectiveThemeConfig.fontSizeScale === 'sm' ? 14 : effectiveThemeConfig.fontSizeScale === 'lg' ? 18 : 16;
 
+  const placedHeaderPages = cmsPages.filter((p) => p.placements?.includes('header'));
+  const placedFooterShop = cmsPages.filter((p) => p.placements?.includes('footer_shop'));
+  const placedFooterCompany = cmsPages.filter((p) => p.placements?.includes('footer_company'));
+  const placedFooterSupport = cmsPages.filter((p) => p.placements?.includes('footer_support'));
+  const placedAnnouncementPage = cmsPages.find((p) => p.placements?.includes('announcement'));
+  const placedCheckoutNotices = cmsPages.filter((p) => p.placements?.includes('checkout_notice'));
+
   const defaultHeaderLinks: StorefrontNavLink[] = [
-    { id: 'hdr_shop', label: strings.shop, target: 'catalog', visible: true },
-    ...cmsPages.slice(0, 2).map((pg) => ({
+    { id: 'hdr_shop', label: strings.shop, target: 'catalog', linkRef: { type: 'system', refId: 'catalog', label: strings.shop }, visible: true },
+    ...(placedHeaderPages.length > 0 ? placedHeaderPages : cmsPages.slice(0, 2)).map((pg) => ({
       id: `hdr_cms_${pg.id}`,
       label: pg.title,
       target: `cms:${pg.slug}`,
+      linkRef: { type: 'cms_page' as const, refId: pg.id, slug: pg.slug, label: pg.title },
       visible: true,
     })),
-    { id: 'hdr_account', label: strings.account, target: 'account', visible: true },
+    { id: 'hdr_account', label: strings.account, target: 'account', linkRef: { type: 'system', refId: 'account', label: strings.account }, visible: true },
   ];
   const activeHeaderLinks = (
     effectiveThemeConfig.headerLinks && effectiveThemeConfig.headerLinks.length > 0
-      ? effectiveThemeConfig.headerLinks
+      ? [
+          ...effectiveThemeConfig.headerLinks,
+          ...placedHeaderPages
+            .filter((pg) => !effectiveThemeConfig.headerLinks!.some((l) => l.linkRef?.refId === pg.id || l.target === `cms:${pg.slug}`))
+            .map((pg) => ({
+              id: `hdr_placed_${pg.id}`,
+              label: pg.title,
+              target: `cms:${pg.slug}`,
+              linkRef: { type: 'cms_page' as const, refId: pg.id, slug: pg.slug, label: pg.title },
+              visible: true,
+            })),
+        ]
       : defaultHeaderLinks
   ).filter((l) => l.visible || isEditing);
 
   const defaultFooterLinks: StorefrontNavLink[] = [
-    { id: 'ftr_shop', label: strings.shop, target: 'catalog', visible: true, column: 'shop' },
-    ...cmsPages.map((pg) => ({
+    { id: 'ftr_shop', label: strings.shop, target: 'catalog', linkRef: { type: 'system', refId: 'catalog' }, visible: true, column: 'shop' },
+    ...placedFooterShop.map((pg) => ({ id: `ftr_shop_${pg.id}`, label: pg.title, target: `cms:${pg.slug}`, linkRef: { type: 'cms_page' as const, refId: pg.id, slug: pg.slug }, visible: true, column: 'shop' as const })),
+    ...(placedFooterCompany.length > 0 ? placedFooterCompany : cmsPages).map((pg) => ({
       id: `ftr_cms_${pg.id}`,
       label: pg.title,
       target: `cms:${pg.slug}`,
+      linkRef: { type: 'cms_page' as const, refId: pg.id, slug: pg.slug },
       visible: true,
       column: 'company' as const,
     })),
-    { id: 'ftr_account', label: 'Order Tracking & B2B Quotes', target: 'account', visible: true, column: 'support' },
+    ...placedFooterSupport.map((pg) => ({ id: `ftr_sup_${pg.id}`, label: pg.title, target: `cms:${pg.slug}`, linkRef: { type: 'cms_page' as const, refId: pg.id, slug: pg.slug }, visible: true, column: 'support' as const })),
+    { id: 'ftr_account', label: 'Order Tracking & B2B Quotes', target: 'account', linkRef: { type: 'system', refId: 'account' }, visible: true, column: 'support' },
   ];
   const activeFooterLinks = (
     effectiveThemeConfig.footerLinks && effectiveThemeConfig.footerLinks.length > 0
@@ -2469,28 +3103,17 @@ export function StorefrontEngine({
       : defaultFooterLinks
   ).filter((l) => l.visible || isEditing);
 
-  const navigateLinkTarget = (target: string) => {
+  const navigateLinkTarget = (target: string, linkRef?: LinkTargetRef) => {
     if (isEditing) return;
-    if (target === 'home') {
-      setSubPage({ kind: 'home' });
-    } else if (target === 'catalog') {
-      setSelectedCategory('all');
-      setSubPage({ kind: 'catalog' });
-    } else if (target === 'account') {
-      setSubPage({ kind: 'account' });
-    } else if (target.startsWith('cms:')) {
-      setSubPage({ kind: 'cms', slug: target.slice(4) });
-    } else if (target.startsWith('#')) {
-      document.getElementById(target.slice(1))?.scrollIntoView({ behavior: 'smooth' });
-    } else if (/^https?:\/\//i.test(target)) {
-      window.open(target, '_blank', 'noopener');
-    }
+    const route = resolveStorefrontLink(target, linkRef, { cmsPages, categories, products });
+    applyResolvedRoute(route);
   };
 
   return (
     <div
       data-ui-lib={effectiveUiLibrary}
       data-theme-id={effectiveThemeId}
+      data-page-arch={effectiveThemeConfig.pageArchitectureOverride || themeArchitecture.pageArchitecture}
       data-theme-mode={theme.isDark ? 'dark' : 'light'}
       data-heading-scale={effectiveThemeConfig.headingSizeScale || 'md'}
       style={
@@ -2690,7 +3313,7 @@ export function StorefrontEngine({
                 );
               }
               return (
-                <button key={lnk.id} type="button" onClick={() => navigateLinkTarget(lnk.target)} className={cls}>
+                <button key={lnk.id} type="button" onClick={() => navigateLinkTarget(lnk.target, lnk.linkRef)} className={cls}>
                   {lnk.label}
                 </button>
               );
@@ -2887,12 +3510,20 @@ export function StorefrontEngine({
                   ? 'py-8'
                   : 'py-2';
             const padMap: Record<string, string> = {
-              none: 'py-0',
-              sm: 'py-3',
+              none: 'py-0 [&>section]:!py-2',
+              sm: 'py-2 [&>section]:!py-6',
               md: globalSpacingPad,
-              lg: 'py-8',
-              xl: 'py-14',
+              lg: 'py-6 [&>section]:!py-16',
+              xl: 'py-10 [&>section]:!py-24',
             };
+            const layoutVariantCls =
+              sec.layoutVariant === 'compact'
+                ? '[&>section]:!py-6'
+                : sec.layoutVariant === 'spacious'
+                  ? '[&>section]:!py-20'
+                  : sec.layoutVariant === 'full-bleed'
+                    ? '[&>section]:!max-w-none [&>section]:!px-4'
+                    : '';
             const alignClass =
               sec.alignment === 'center'
                 ? 'text-center'
@@ -2902,7 +3533,17 @@ export function StorefrontEngine({
                     ? 'text-left'
                     : '';
             const isSelected = isEditing && selectedElement?.kind === 'section' && selectedElement.id === sec.id;
-            const isGridSection = sec.type === 'featured-products' || sec.type === 'collection-grid' || sec.type === 'testimonials';
+            const isHiddenOnViewport = embeddedPreview && sec.visibility?.[previewViewport] === false;
+            if (!isEditing && isHiddenOnViewport) return null;
+            const isGridSection =
+              sec.type === 'featured-products' ||
+              sec.type === 'collection-grid' ||
+              sec.type === 'testimonials' ||
+              sec.type === 'gallery' ||
+              sec.type === 'shop-the-look' ||
+              sec.type === 'maker-provenance' ||
+              sec.type === 'specs-spotlight' ||
+              sec.type === 'comparison-matrix';
             return (
               <div key={sec.id}>
                 {isEditing && onInsertSection && (
@@ -2928,8 +3569,15 @@ export function StorefrontEngine({
                             ['featured-products', 'Products'],
                             ['collection-grid', 'Collections'],
                             ['editorial-story', 'Story'],
+                            ['gallery', 'Gallery'],
                             ['testimonials', 'Testimonials'],
                             ['promo-banner', 'Promo'],
+                            ['finder-bar', 'Finder'],
+                            ['shop-the-look', 'Lookbook'],
+                            ['specs-spotlight', 'Specs'],
+                            ['comparison-matrix', 'Compare'],
+                            ['faq-accordion', 'FAQ'],
+                            ['rich-html', 'Rich HTML'],
                             ['newsletter', 'Newsletter'],
                             ['custom-notice', 'Notice'],
                           ] as [PageSection['type'], string][]
@@ -2991,11 +3639,11 @@ export function StorefrontEngine({
                     backgroundColor: sec.backgroundColor || undefined,
                     color: sec.textColor || undefined,
                   }}
-                  className={`${padMap[sec.paddingY || 'md'] || ''} ${alignClass} relative group/sec ${
+                  className={`${padMap[sec.paddingY || 'md'] || ''} ${layoutVariantCls} ${alignClass} relative group/sec ${
                     isEditing ? 'cursor-pointer hover:outline hover:outline-2 hover:outline-blue-400/80' : ''
                   } ${isSelected ? 'outline outline-2 outline-blue-500' : ''} ${
                     isEditing && dragOverSecId === sec.id ? 'border-t-4 border-t-blue-500 bg-blue-500/5' : ''
-                  } ${!sec.visible && isEditing ? 'opacity-45 grayscale-[35%]' : ''}`}
+                  } ${(!sec.visible || isHiddenOnViewport) && isEditing ? 'opacity-45 grayscale-[35%]' : ''}`}
                 >
                   {isEditing && (
                     <div
@@ -3006,6 +3654,9 @@ export function StorefrontEngine({
                     >
                       <span className="font-mono-tabular text-blue-300 mr-1">{sec.type}</span>
                       {!sec.visible && <span className="text-amber-300 mr-1">(Hidden)</span>}
+                      {sec.visible && isHiddenOnViewport && (
+                        <span className="text-amber-300 mr-1">(Hidden on {previewViewport})</span>
+                      )}
                       <span className="inline-flex items-center border-l border-slate-700 pl-1 gap-0.5">
                         {(
                           [
@@ -3106,7 +3757,7 @@ export function StorefrontEngine({
                       className="relative z-20 mx-auto max-w-2xl mt-2 mb-1 p-3 rounded-lg bg-slate-900/95 text-white border border-blue-500/60 shadow-xl text-left space-y-2"
                     >
                       <div className="flex items-center justify-between text-[11px] text-blue-300 font-semibold">
-                        <span>Inline Text Edit — {sec.type}</span>
+                        <span>Inline Edit — {sec.type}</span>
                         <button
                           type="button"
                           onClick={() => setInlineEditSecId(null)}
@@ -3115,6 +3766,12 @@ export function StorefrontEngine({
                           Done
                         </button>
                       </div>
+                      <input
+                        value={sec.badgeText || ''}
+                        onChange={(e) => onUpdateSection?.(sec.id, { badgeText: e.target.value })}
+                        placeholder="Badge text (e.g. NEW ARRIVALS)..."
+                        className="w-full px-2.5 py-1.5 rounded bg-slate-800 border border-slate-700 text-xs text-slate-200"
+                      />
                       <input
                         value={sec.title}
                         onChange={(e) => onUpdateSection?.(sec.id, { title: e.target.value })}
@@ -3127,9 +3784,24 @@ export function StorefrontEngine({
                         placeholder="Section subtitle..."
                         className="w-full px-2.5 py-1.5 rounded bg-slate-800 border border-slate-700 text-xs text-slate-200"
                       />
+                      <textarea
+                        rows={2}
+                        value={sec.body || ''}
+                        onChange={(e) => onUpdateSection?.(sec.id, { body: e.target.value })}
+                        placeholder="Body / rich copy..."
+                        className="w-full px-2.5 py-1.5 rounded bg-slate-800 border border-slate-700 text-xs text-slate-200"
+                      />
                     </div>
                   )}
-                  <div className={isEditing ? 'pointer-events-none select-none' : ''}>
+                  <div
+                    className={`${isEditing ? 'pointer-events-none select-none' : ''} ${
+                      embeddedPreview
+                        ? ''
+                        : `${sec.visibility?.mobile === false ? 'hidden md:block' : ''} ${
+                            sec.visibility?.tablet === false ? 'md:hidden lg:block' : ''
+                          } ${sec.visibility?.desktop === false ? 'lg:hidden' : ''}`
+                    }`}
+                  >
                     {renderPageSection(sec)}
                   </div>
                 </div>
@@ -3160,8 +3832,15 @@ export function StorefrontEngine({
                     ['featured-products', 'Products'],
                     ['collection-grid', 'Collections'],
                     ['editorial-story', 'Story'],
+                    ['gallery', 'Gallery'],
                     ['testimonials', 'Testimonials'],
                     ['promo-banner', 'Promo'],
+                    ['finder-bar', 'Finder'],
+                    ['shop-the-look', 'Lookbook'],
+                    ['specs-spotlight', 'Specs'],
+                    ['comparison-matrix', 'Compare'],
+                    ['faq-accordion', 'FAQ'],
+                    ['rich-html', 'Rich HTML'],
                     ['newsletter', 'Newsletter'],
                     ['custom-notice', 'Notice'],
                   ] as [PageSection['type'], string][]
@@ -3232,19 +3911,45 @@ export function StorefrontEngine({
                 <select
                   aria-label="Sort products"
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                  onChange={(e) => setSortBy(e.target.value)}
                   className={`px-3 py-2 text-sm border ${theme.borderClass} ${theme.surfaceBg} ${theme.textPrimary} ${btnRadius}`}
                 >
-                  <option value="featured" className="text-slate-900">Featured</option>
-                  <option value="price-asc" className="text-slate-900">Price: Low to High</option>
-                  <option value="price-desc" className="text-slate-900">Price: High to Low</option>
-                  <option value="rating" className="text-slate-900">Highest Rated</option>
+                  {(industryConfig?.sortOptions.filter((s) => s.enabled).length
+                    ? industryConfig.sortOptions
+                        .filter((s) => s.enabled)
+                        .map((s) => ({
+                          value: s.field.startsWith('attr:') ? `${s.field}:${s.direction}` : s.id,
+                          label: s.label,
+                        }))
+                    : [
+                        { value: 'featured', label: 'Featured' },
+                        { value: 'price-asc', label: 'Price: Low to High' },
+                        { value: 'price-desc', label: 'Price: High to Low' },
+                        { value: 'rating', label: 'Highest Rated' },
+                      ]
+                  ).map((opt) => (
+                    <option key={opt.value} value={opt.value} className="text-slate-900">
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
 
+            <div className="pt-6">
+              <CompatibilityFinderBar
+                industryConfig={industryConfig}
+                compatFilter={compatFilter}
+                onChangeCompatFilter={setCompatFilter}
+                compatOptions={compatOptions}
+                borderClass={theme.borderClass}
+                accentColor={accentColor}
+                btnRadius={btnRadius}
+              />
+            </div>
+
             {/* Category Filter Strip */}
-            <div className="flex flex-wrap gap-2 py-6">
+            <div className="flex flex-wrap gap-2 py-4">
               <button
                 type="button"
                 data-sf-tab=""
@@ -3272,13 +3977,40 @@ export function StorefrontEngine({
               ))}
             </div>
 
-            {filteredProducts.length === 0 ? (
-              <div className="py-16 text-center">
-                <p className={`text-sm ${theme.textMuted}`}>No products match your search criteria.</p>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-2">
+              {industryConfig && industryConfig.searchFacets.some((f) => f.enabled && f.type !== 'compatibility') && (
+                <aside className="lg:col-span-3">
+                  <DynamicFacetSidebar
+                    industryConfig={industryConfig}
+                    facetCounts={remoteFacetCounts}
+                    selectedFacets={selectedFacets}
+                    onToggleFacet={(attrKey, val) =>
+                      setSelectedFacets((prev) => {
+                        const curr = prev[attrKey] ?? [];
+                        const next = curr.includes(val) ? curr.filter((v) => v !== val) : [...curr, val];
+                        return { ...prev, [attrKey]: next };
+                      })
+                    }
+                    onClearAll={() => {
+                      setSelectedFacets({});
+                      setCompatFilter({ make: '', model: '', year: '' });
+                    }}
+                    borderClass={theme.borderClass}
+                    accentColor={accentColor}
+                    mutedClass={theme.textMuted}
+                  />
+                </aside>
+              )}
+              <div className={industryConfig && industryConfig.searchFacets.some((f) => f.enabled && f.type !== 'compatibility') ? 'lg:col-span-9' : 'lg:col-span-12'}>
+                {filteredProducts.length === 0 ? (
+                  <div className="py-16 text-center">
+                    <p className={`text-sm ${theme.textMuted}`}>No products match your search criteria.</p>
+                  </div>
+                ) : (
+                  <div className={`grid ${resolveGridCols()}`}>{filteredProducts.map((p, idx) => renderProductCard(p, idx))}</div>
+                )}
               </div>
-            ) : (
-              <div className={`grid ${resolveGridCols()}`}>{filteredProducts.map((p, idx) => renderProductCard(p, idx))}</div>
-            )}
+            </div>
           </section>
         )}
 
@@ -3576,7 +4308,16 @@ export function StorefrontEngine({
                     type="button"
                     data-sf-btn="primary"
                     disabled={activeProduct.type === 'physical' && activeProduct.stock <= 0}
-                    onClick={() => quickAdd(activeProduct, activeVariant?.id, pdpQty, selectedOptions)}
+                    onClick={() =>
+                      quickAdd(
+                        activeProduct,
+                        activeVariant?.id,
+                        pdpQty,
+                        customizationNote.trim()
+                          ? { ...selectedOptions, customization_note: customizationNote.trim() }
+                          : selectedOptions,
+                      )
+                    }
                     style={{ backgroundColor: primaryColor, color: primaryFg }}
                     className={`flex-1 py-3 text-xs font-semibold uppercase tracking-wider hover:opacity-90 disabled:opacity-40 ${btnRadius}`}
                   >
@@ -3586,6 +4327,21 @@ export function StorefrontEngine({
                     <Heart className={`w-4 h-4 ${wishlistIds.includes(activeProduct.id) ? 'fill-current' : ''}`} />
                   </button>
                 </div>
+
+                <IndustryPdpModules
+                  product={activeProduct}
+                  industryConfig={industryConfig}
+                  compatFilter={compatFilter}
+                  cmsPages={cmsPages}
+                  onNavigateCms={(cmsSlug) => setSubPage({ kind: 'cms', slug: cmsSlug })}
+                  borderClass={theme.borderClass}
+                  surfaceBg={theme.surfaceBg}
+                  textMuted={theme.textMuted}
+                  accentColor={accentColor}
+                  btnRadius={btnRadius}
+                  customizationNote={customizationNote}
+                  onChangeCustomizationNote={setCustomizationNote}
+                />
 
                 {/* Specifications & Custom Fields Table */}
                 {(Object.keys(activeProduct.attributes || {}).length > 0 || Object.keys(activeProduct.customFields || {}).length > 0) && (
@@ -3876,6 +4632,16 @@ export function StorefrontEngine({
                         />
                       </div>
                     </div>
+
+                    {placedCheckoutNotices.length > 0 && (
+                      <div className={`pt-3 border-t ${theme.borderClass} flex flex-wrap gap-3 text-[11px] ${theme.textMuted}`}>
+                        {placedCheckoutNotices.map((pg) => (
+                          <button key={pg.id} type="button" onClick={() => setSubPage({ kind: 'cms', slug: pg.slug })} className="underline hover:opacity-80">
+                            {pg.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     {quote && (
                       <dl className={`pt-4 border-t ${theme.borderClass} space-y-2 text-sm font-mono-tabular`}>
@@ -4314,13 +5080,37 @@ export function StorefrontEngine({
 
         {/* CMS PAGE / JOURNAL */}
         {subPage.kind === 'cms' && activeCmsPage && (
-          <article data-sf-prose="" className="max-w-3xl mx-auto px-6 py-16 space-y-6">
-            <p className={`text-xs uppercase tracking-[0.2em] ${theme.textMuted}`}>
-              {activeCmsPage.kind === 'blog' ? 'Journal Entry' : 'Storefront Page'}
-            </p>
-            <h1 className={`${theme.headingFont} text-4xl lg:text-5xl`}>{activeCmsPage.title}</h1>
-            <div className={`text-base leading-8 ${theme.textMuted} whitespace-pre-line`}>{activeCmsPage.content}</div>
-          </article>
+          <div className="py-10">
+            <article
+              data-sf-prose=""
+              className={`${
+                activeCmsPage.layoutSettings?.containerWidth === 'narrow'
+                  ? 'max-w-3xl'
+                  : activeCmsPage.layoutSettings?.containerWidth === 'wide'
+                    ? 'max-w-[1440px]'
+                    : activeCmsPage.layoutSettings?.containerWidth === 'full'
+                      ? 'max-w-full'
+                      : 'max-w-5xl'
+              } mx-auto px-6 py-8 space-y-6`}
+            >
+              {activeCmsPage.layoutSettings?.showBreadcrumb !== false && (
+                <button type="button" onClick={() => setSubPage({ kind: 'home' })} className={`text-xs ${theme.textMuted} hover:underline`}>
+                  ← Back to {store.name}
+                </button>
+              )}
+              <p className={`text-xs uppercase tracking-[0.2em] ${theme.textMuted}`}>
+                {activeCmsPage.kind === 'blog' ? 'Journal Entry' : activeCmsPage.kind === 'policy' ? 'Store Policy' : 'Storefront Page'}
+              </p>
+              <h1 className={`${theme.headingFont} text-4xl lg:text-5xl`}>{activeCmsPage.title}</h1>
+              {activeCmsPage.content && (
+                <div
+                  className={`text-base leading-8 ${theme.textMuted} whitespace-pre-line`}
+                  dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(activeCmsPage.content) }}
+                />
+              )}
+            </article>
+            {(activeCmsPage.blocks ?? []).map((block) => renderPageSection(block))}
+          </div>
         )}
       </main>
 
@@ -4422,7 +5212,7 @@ export function StorefrontEngine({
               );
             }
             return (
-              <button key={lnk.id} type="button" onClick={() => navigateLinkTarget(lnk.target)} className={cls}>
+              <button key={lnk.id} type="button" onClick={() => navigateLinkTarget(lnk.target, lnk.linkRef)} className={cls}>
                 {lnk.label}
               </button>
             );

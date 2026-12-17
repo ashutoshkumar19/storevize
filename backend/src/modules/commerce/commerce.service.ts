@@ -1,19 +1,25 @@
-import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Optional } from '@nestjs/common';
 import { evaluateAutomationRule, roundMoney, validateOrderTransition } from '../../../../shared/commerce-engine';
 import { ID_PREFIXES, RBAC_ROLES } from '../../../../shared/constants';
-import type { MerchantUser, Order, ReturnRma } from '../../../../shared/types';
+import type { MerchantUser, Order, OrderItem, PosHeldCart, PosServiceOrder, ReturnRma } from '../../../../shared/types';
 import { makeId, makeNumericCode, paginateItems, resolveCurrencyRate } from '../../common/validation.util';
 import { COMMERCE_DEFAULTS } from '../../config/backend.config';
+import { StorefrontCacheService } from '../../core/cache/storefront-cache.service';
 import type {
   CreateManualOrderDto,
   CreatePosOrderDto,
+  CreatePosServiceOrderDto,
   CreateReturnDto,
+  HoldPosCartDto,
+  PosExchangeDto,
   PosSessionActionDto,
   RefundOrderDto,
   UpdateOrderDto,
+  UpdatePosServiceOrderDto,
   UpdateReturnDto,
 } from '../../dto/commerce.dto';
 import { AuthService } from '../auth/auth.service';
+import { IndustryRepository } from '../industry/industry.repository';
 import { CommerceRepository } from './commerce.repository';
 
 @Injectable()
@@ -21,6 +27,8 @@ export class CommerceService {
   constructor(
     @Inject(CommerceRepository) private readonly commerceRepo: CommerceRepository,
     @Inject(AuthService) private readonly auth: AuthService,
+    @Optional() @Inject(IndustryRepository) private readonly industryRepo?: IndustryRepository,
+    @Optional() @Inject(StorefrontCacheService) private readonly storefrontCache?: StorefrontCacheService,
   ) {}
 
   listOrders(
@@ -266,12 +274,26 @@ export class CommerceService {
   }
 
   getPosState(user: MerchantUser, storeId: string) {
-    this.auth.assertStoreAccess(user, storeId);
+    const store = this.auth.assertStoreAccess(user, storeId);
+    const industryConfig = this.industryRepo?.resolveOrBuildStoreConfig(store);
     return {
       sessions: this.commerceRepo.findPosSessionsByStore(storeId),
       posLocations: this.commerceRepo.findWarehousesByStore(storeId),
       products: this.commerceRepo.findActiveProductsByStore(storeId),
-      recentPosOrders: this.commerceRepo.findRecentPosOrders(storeId, 15),
+      recentPosOrders: this.commerceRepo.findRecentPosOrders(storeId, 20),
+      heldCarts: this.commerceRepo.findPosHeldCartsByStore(storeId),
+      serviceOrders: this.commerceRepo.findPosServiceOrdersByStore(storeId),
+      customers: this.commerceRepo.findCustomersByStore(storeId, user.tenantId).map((c) => ({
+        id: c.id,
+        name: c.name,
+        email: c.email,
+        phone: c.phone,
+        group: c.group,
+        loyaltyPoints: c.loyaltyPoints,
+        storeCredit: c.storeCredit,
+      })),
+      taxRules: this.commerceRepo.findTaxRulesByStore(storeId, user.tenantId),
+      industryConfig,
     };
   }
 
@@ -284,6 +306,12 @@ export class CommerceService {
         if (!s) throw new BadRequestException('Register session not found.');
         s.status = 'closed';
         s.closedAt = new Date().toISOString();
+        if (body.countedCash !== undefined && Number.isFinite(Number(body.countedCash))) {
+          const counted = Math.max(0, Number(body.countedCash));
+          const expected = roundMoney(s.openingFloat + s.cashSales - (s.refundsTotal ?? 0));
+          s.countedCash = counted;
+          s.cashVariance = roundMoney(counted - expected);
+        }
         return s;
       }
       const next = {
@@ -295,6 +323,9 @@ export class CommerceService {
         openingFloat: Math.max(0, Number(body.openingFloat) || COMMERCE_DEFAULTS.DEFAULT_POS_OPENING_FLOAT),
         cashSales: 0,
         cardSales: 0,
+        upiSales: 0,
+        taxCollected: 0,
+        refundsTotal: 0,
         orderCount: 0,
         openedAt: new Date().toISOString(),
       };
@@ -309,12 +340,16 @@ export class CommerceService {
     if (!Array.isArray(body.items) || body.items.length === 0) {
       throw new BadRequestException('Add at least one item to the POS register.');
     }
+    const industryConfig = this.industryRepo?.resolveOrBuildStoreConfig(store);
+    const maxDiscPct = industryConfig?.posProfile.maxCashierDiscountPercent ?? COMMERCE_DEFAULTS.MAX_POS_DISCOUNT_PERCENT;
 
     const { value: order } = await this.commerceRepo.runIdempotent(`pos:${storeId}`, idempotencyKey, async () =>
       this.commerceRepo.runTransaction((draft) => {
         const now = new Date().toISOString();
-        const lineItems = [];
+        const lineItems: OrderItem[] = [];
         let subtotal = 0;
+        const requestedProdQty = new Map<string, number>();
+        const requestedVarQty = new Map<string, number>();
 
         for (const reqItem of body.items) {
           const prod = draft.products.find(
@@ -322,25 +357,74 @@ export class CommerceService {
           );
           if (!prod) throw new BadRequestException('Product not found in store catalog.');
           const qty = Math.max(1, Math.min(1000, Math.floor(reqItem.quantity)));
-          if (prod.type === 'physical' && prod.stock < qty) {
-            throw new ConflictException(`Insufficient stock for "${prod.title}" (${prod.stock} left).`);
+          const variant = reqItem.variantId
+            ? prod.variants.find((v) => v.id === reqItem.variantId)
+            : prod.variants.length === 1
+              ? prod.variants[0]
+              : undefined;
+
+          if (reqItem.variantId && !variant) {
+            throw new BadRequestException(`Variant "${reqItem.variantId}" not found for "${prod.title}".`);
           }
-          const lineTotal = roundMoney(prod.price * qty);
+          if (prod.type === 'physical') {
+            const nextProdQty = (requestedProdQty.get(prod.id) ?? 0) + qty;
+            requestedProdQty.set(prod.id, nextProdQty);
+            if (prod.stock < nextProdQty) {
+              throw new ConflictException(`Insufficient stock for "${prod.title}" (${prod.stock} left).`);
+            }
+            if (variant) {
+              const vKey = `${prod.id}:${variant.id}`;
+              const nextVQty = (requestedVarQty.get(vKey) ?? 0) + qty;
+              requestedVarQty.set(vKey, nextVQty);
+              if (variant.stock < nextVQty) {
+                throw new ConflictException(`Insufficient variant stock for "${prod.title} (${variant.title})" (${variant.stock} left).`);
+              }
+            }
+          }
+          if (industryConfig?.posProfile.requireSerialOnCheckout && prod.type === 'physical' && (!reqItem.serialNumbers || reqItem.serialNumbers.length === 0)) {
+            const hasUnits = (draft.inventoryUnits ?? []).some((u) => u.productId === prod.id && u.storeId === storeId && u.status === 'available');
+            if (hasUnits) {
+              throw new BadRequestException(`Serial/VIN/IMEI capture is required for "${prod.title}".`);
+            }
+          }
+
+          const unitPrice = variant?.price ?? prod.price;
+          const lineTotal = roundMoney(unitPrice * qty);
           subtotal = roundMoney(subtotal + lineTotal);
           lineItems.push({
             productId: prod.id,
-            title: prod.title,
-            sku: prod.sku,
+            variantId: variant?.id,
+            title: variant ? `${prod.title} — ${variant.title}` : prod.title,
+            sku: variant?.sku || prod.sku,
             quantity: qty,
-            unitPrice: prod.price,
+            unitPrice,
             lineTotal,
             image: prod.images[0],
+            selectedOptions: reqItem.selectedOptions,
+            serialNumbers: reqItem.serialNumbers,
+            notes: reqItem.notes,
           });
         }
 
-        const discPct = Math.min(COMMERCE_DEFAULTS.MAX_POS_DISCOUNT_PERCENT, Math.max(0, Number(body.discountPercent) || 0));
+        const discPct = Math.min(maxDiscPct, Math.max(0, Number(body.discountPercent) || 0));
         const discountTotal = roundMoney(subtotal * (discPct / 100));
-        const total = roundMoney(Math.max(0, subtotal - discountTotal));
+        const taxableBase = roundMoney(Math.max(0, subtotal - discountTotal));
+
+        // Calculate POS tax using active store tax rules when enabled
+        let taxTotal = 0;
+        if (industryConfig?.posProfile.enableTaxCalculation !== false) {
+          const activeRules = draft.taxRules.filter((t) => t.storeId === storeId && t.tenantId === user.tenantId && t.active);
+          const matchingRule = activeRules.find((r) => r.country === store.country || r.country === '*') ?? activeRules[0];
+          if (matchingRule && matchingRule.ratePercent > 0) {
+            taxTotal = store.taxInclusivePricing
+              ? roundMoney(taxableBase - taxableBase / (1 + matchingRule.ratePercent / 100))
+              : roundMoney(taxableBase * (matchingRule.ratePercent / 100));
+          }
+        }
+
+        const total = store.taxInclusivePricing ? taxableBase : roundMoney(taxableBase + taxTotal);
+        const depositAmt = body.depositAmount !== undefined ? Math.min(total, Math.max(0, Number(body.depositAmount))) : total;
+        const isPartialDeposit = depositAmt < total && depositAmt > 0;
 
         const whId =
           body.warehouseId ||
@@ -355,6 +439,10 @@ export class CommerceService {
           )!;
           if (prod.type === 'physical') {
             prod.stock = Math.max(0, prod.stock - item.quantity);
+            if (item.variantId) {
+              const v = prod.variants.find((vr) => vr.id === item.variantId);
+              if (v) v.stock = Math.max(0, v.stock - item.quantity);
+            }
             const whRow = draft.warehouseStocks.find((ws) => ws.productId === prod.id && ws.warehouseId === whId);
             if (whRow) whRow.onHand = Math.max(0, whRow.onHand - item.quantity);
             draft.stockMovements.unshift({
@@ -370,7 +458,28 @@ export class CommerceService {
               createdAt: now,
             });
           }
+          if (item.serialNumbers?.length && draft.inventoryUnits) {
+            for (const sn of item.serialNumbers) {
+              const unit = draft.inventoryUnits.find(
+                (u) => u.storeId === storeId && u.productId === prod.id && u.serialOrVin.toLowerCase() === sn.trim().toLowerCase(),
+              );
+              if (unit) unit.status = 'sold';
+            }
+          }
         }
+
+        const attachedCustomer = body.customerId
+          ? draft.customers.find((c) => c.id === body.customerId && c.storeId === storeId && c.tenantId === user.tenantId)
+          : undefined;
+        if (attachedCustomer) {
+          attachedCustomer.orderCount += 1;
+          attachedCustomer.totalSpent = roundMoney(attachedCustomer.totalSpent + depositAmt);
+          attachedCustomer.loyaltyPoints += Math.floor(depositAmt);
+        }
+
+        const contextSummary = body.context && Object.keys(body.context).length > 0
+          ? ` | ${Object.entries(body.context).map(([k, v]) => `${k}: ${v}`).join(', ')}`
+          : '';
 
         const newOrder: Order = {
           id: makeId(ID_PREFIXES.ORDER),
@@ -378,30 +487,35 @@ export class CommerceService {
           tenantId: user.tenantId,
           orderNumber,
           channel: 'pos',
-          customerName: body.customerName?.trim() || 'Walk-in Customer',
-          customerEmail: body.customerEmail?.trim() || 'walkin@pos.local',
+          customerId: attachedCustomer?.id,
+          customerName: attachedCustomer?.name || body.customerName?.trim() || 'Walk-in Customer',
+          customerEmail: attachedCustomer?.email || body.customerEmail?.trim() || 'walkin@pos.local',
           currency: store.defaultCurrency,
           exchangeRateToBase: 1,
-          status: 'delivered',
-          paymentStatus: 'paid',
-          fulfillmentStatus: 'fulfilled',
+          status: isPartialDeposit ? 'confirmed' : 'delivered',
+          paymentStatus: isPartialDeposit ? 'authorized' : 'paid',
+          fulfillmentStatus: isPartialDeposit ? 'unfulfilled' : 'fulfilled',
           paymentProvider: body.paymentMethod,
           items: lineItems,
           subtotal,
           discountTotal,
           giftCardRedeemed: 0,
           shippingTotal: 0,
-          shippingMethod: 'In-Store POS Handover',
-          taxTotal: 0,
+          shippingMethod: isPartialDeposit ? 'POS Deposit / Scheduled Delivery' : 'In-Store POS Handover',
+          taxTotal,
           total,
           refundedTotal: 0,
           shippingAddress: { line1: store.address || 'In-Store POS', city: 'Showroom', region: '', postalCode: '', country: store.country },
           notes:
-            body.paymentMethod === 'pos_upi'
-              ? 'In-person POS UPI QR (PhonePe / Paytm / GPay) settled'
-              : body.paymentMethod === 'pos_split'
-                ? `Split tender (Cash: ${(body.cashTendered || total / 2).toFixed(2)}, Card: ${Math.max(0, total - (body.cashTendered || total / 2)).toFixed(2)} ${store.defaultCurrency})`
-                : 'In-person POS receipt',
+            (body.notes ? `${body.notes} · ` : '') +
+            (isPartialDeposit
+              ? `Deposit collected: ${depositAmt.toFixed(2)} of ${total.toFixed(2)} ${store.defaultCurrency}`
+              : body.paymentMethod === 'pos_upi'
+                ? 'In-person POS UPI QR (PhonePe / Paytm / GPay) settled'
+                : body.paymentMethod === 'pos_split'
+                  ? `Split tender (Cash: ${(body.cashTendered || total / 2).toFixed(2)}, Card: ${Math.max(0, total - (body.cashTendered || total / 2)).toFixed(2)} ${store.defaultCurrency})`
+                  : 'In-person POS receipt') +
+            contextSummary,
           internalComments: [],
           history: [{ at: now, actor: user.name, event: `POS sale completed via ${body.paymentMethod}` }],
           createdAt: now,
@@ -410,14 +524,20 @@ export class CommerceService {
         draft.orders.unshift(newOrder);
 
         const openSession = draft.posSessions.find((s) => s.storeId === storeId && s.status === 'open');
+        const collectedNow = depositAmt;
         if (openSession) {
           openSession.orderCount += 1;
-          if (body.paymentMethod === 'pos_cash') openSession.cashSales = roundMoney(openSession.cashSales + total);
-          else if (body.paymentMethod === 'pos_card' || body.paymentMethod === 'pos_upi') openSession.cardSales = roundMoney(openSession.cardSales + total);
-          else {
-            const cashPart = Math.min(total, Math.max(0, Number(body.cashTendered) || total / 2));
+          openSession.taxCollected = roundMoney((openSession.taxCollected ?? 0) + taxTotal);
+          if (body.paymentMethod === 'pos_cash') openSession.cashSales = roundMoney(openSession.cashSales + collectedNow);
+          else if (body.paymentMethod === 'pos_upi') {
+            openSession.upiSales = roundMoney((openSession.upiSales ?? 0) + collectedNow);
+            openSession.cardSales = roundMoney(openSession.cardSales + collectedNow);
+          } else if (body.paymentMethod === 'pos_card') {
+            openSession.cardSales = roundMoney(openSession.cardSales + collectedNow);
+          } else {
+            const cashPart = Math.min(collectedNow, Math.max(0, Number(body.cashTendered) || collectedNow / 2));
             openSession.cashSales = roundMoney(openSession.cashSales + cashPart);
-            openSession.cardSales = roundMoney(openSession.cardSales + (total - cashPart));
+            openSession.cardSales = roundMoney(openSession.cardSales + (collectedNow - cashPart));
           }
         }
 
@@ -442,6 +562,227 @@ export class CommerceService {
       }),
     );
 
+    this.storefrontCache?.invalidateStore(store.slug);
     return { order };
+  }
+
+  async holdPosCart(user: MerchantUser, storeId: string, body: HoldPosCartDto) {
+    this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.POS_OPERATORS);
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      throw new BadRequestException('Cannot hold an empty cart.');
+    }
+    const cart = await this.commerceRepo.runTransaction((draft) => {
+      draft.posHeldCarts = draft.posHeldCarts ?? [];
+      const next: PosHeldCart = {
+        id: makeId(ID_PREFIXES.POS_HELD_CART),
+        storeId,
+        tenantId: user.tenantId,
+        warehouseId: body.warehouseId || draft.warehouses.find((w) => w.storeId === storeId)?.id || 'wh_default',
+        label: body.label?.trim() || body.customerName?.trim() || `Held Basket #${draft.posHeldCarts.length + 1}`,
+        cashierName: user.name,
+        customerId: body.customerId,
+        customerName: body.customerName,
+        customerEmail: body.customerEmail,
+        discountPercent: Number(body.discountPercent) || 0,
+        items: body.items,
+        context: body.context,
+        createdAt: new Date().toISOString(),
+      };
+      draft.posHeldCarts.unshift(next);
+      return next;
+    });
+    return { heldCart: cart };
+  }
+
+  async discardHeldCart(user: MerchantUser, storeId: string, cartId: string) {
+    this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.POS_OPERATORS);
+    await this.commerceRepo.runTransaction((draft) => {
+      draft.posHeldCarts = (draft.posHeldCarts ?? []).filter((c) => !(c.id === cartId && c.storeId === storeId));
+    });
+    return { ok: true };
+  }
+
+  async processPosExchange(user: MerchantUser, storeId: string, body: PosExchangeDto) {
+    const store = this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.POS_OPERATORS);
+    if (!body.originalOrderId || !Array.isArray(body.returnItems) || body.returnItems.length === 0) {
+      throw new BadRequestException('Original order and return items are required.');
+    }
+    const res = await this.commerceRepo.runTransaction((draft) => {
+      const orig = draft.orders.find((o) => o.id === body.originalOrderId && o.storeId === storeId && o.tenantId === user.tenantId);
+      if (!orig) throw new BadRequestException('Original POS order not found.');
+
+      const now = new Date().toISOString();
+      const whId =
+        body.warehouseId ||
+        draft.warehouses.find((w) => w.storeId === storeId && w.isPosLocation)?.id ||
+        draft.warehouses.find((w) => w.storeId === storeId)?.id ||
+        'wh_default';
+
+      let creditAmount = 0;
+      for (const ret of body.returnItems) {
+        const origLine = orig.items.find((i) => i.productId === ret.productId && (!ret.variantId || i.variantId === ret.variantId));
+        if (!origLine) throw new BadRequestException('Return item does not belong to the original order.');
+        const qty = Math.min(origLine.quantity, Math.max(1, Math.floor(ret.quantity)));
+        creditAmount = roundMoney(creditAmount + origLine.unitPrice * qty);
+
+        const prod = draft.products.find((p) => p.id === ret.productId && p.storeId === storeId);
+        if (prod && prod.type === 'physical') {
+          prod.stock += qty;
+          if (ret.variantId) {
+            const v = prod.variants.find((vr) => vr.id === ret.variantId);
+            if (v) v.stock += qty;
+          }
+          const ws = draft.warehouseStocks.find((w) => w.productId === prod.id && w.warehouseId === whId);
+          if (ws) ws.onHand += qty;
+          draft.stockMovements.unshift({
+            id: makeId(ID_PREFIXES.MOVEMENT),
+            storeId,
+            tenantId: user.tenantId,
+            productId: prod.id,
+            warehouseId: whId,
+            delta: qty,
+            reason: 'return',
+            referenceId: orig.orderNumber,
+            actor: user.name,
+            createdAt: now,
+          });
+        }
+      }
+
+      let replacementTotal = 0;
+      const replacementLines: OrderItem[] = [];
+      for (const rep of body.replacementItems ?? []) {
+        const prod = draft.products.find((p) => p.id === rep.productId && p.storeId === storeId);
+        if (!prod) throw new BadRequestException('Replacement product not found.');
+        const qty = Math.max(1, Math.floor(rep.quantity));
+        const variant = rep.variantId ? prod.variants.find((v) => v.id === rep.variantId) : undefined;
+        if (prod.type === 'physical') {
+          if (variant && variant.stock < qty) throw new ConflictException(`Insufficient variant stock for ${prod.title}`);
+          if (prod.stock < qty) throw new ConflictException(`Insufficient stock for ${prod.title}`);
+          prod.stock = Math.max(0, prod.stock - qty);
+          if (variant) variant.stock = Math.max(0, variant.stock - qty);
+          const ws = draft.warehouseStocks.find((w) => w.productId === prod.id && w.warehouseId === whId);
+          if (ws) ws.onHand = Math.max(0, ws.onHand - qty);
+          draft.stockMovements.unshift({
+            id: makeId(ID_PREFIXES.MOVEMENT),
+            storeId,
+            tenantId: user.tenantId,
+            productId: prod.id,
+            warehouseId: whId,
+            delta: -qty,
+            reason: 'pos_sale',
+            referenceId: `EXCH-${orig.orderNumber}`,
+            actor: user.name,
+            createdAt: now,
+          });
+        }
+        const unitPrice = variant?.price ?? prod.price;
+        const lineTotal = roundMoney(unitPrice * qty);
+        replacementTotal = roundMoney(replacementTotal + lineTotal);
+        replacementLines.push({
+          productId: prod.id,
+          variantId: variant?.id,
+          title: variant ? `${prod.title} — ${variant.title}` : prod.title,
+          sku: variant?.sku || prod.sku,
+          quantity: qty,
+          unitPrice,
+          lineTotal,
+        });
+      }
+
+      const netDifference = roundMoney(replacementTotal - creditAmount);
+      const rma: ReturnRma = {
+        id: makeId(ID_PREFIXES.RMA),
+        storeId,
+        tenantId: user.tenantId,
+        rmaNumber: makeNumericCode(ID_PREFIXES.RMA_NUMBER, 1000, 9999),
+        orderId: orig.id,
+        orderNumber: orig.orderNumber,
+        customerName: orig.customerName,
+        reason: body.reason || (replacementLines.length > 0 ? 'POS In-Store Exchange' : 'POS In-Store Return'),
+        type: replacementLines.length > 0 ? 'exchange' : 'refund',
+        status: 'completed',
+        restockItems: true,
+        refundAmount: netDifference < 0 ? Math.abs(netDifference) : 0,
+        createdAt: now,
+      };
+      draft.returns.unshift(rma);
+
+      const openSession = draft.posSessions.find((s) => s.storeId === storeId && s.status === 'open');
+      if (netDifference < 0) {
+        orig.refundedTotal = roundMoney(orig.refundedTotal + Math.abs(netDifference));
+        if (openSession) {
+          openSession.refundsTotal = roundMoney((openSession.refundsTotal ?? 0) + Math.abs(netDifference));
+        }
+      } else if (netDifference > 0 && openSession) {
+        const payMethod = body.paymentMethod ?? 'pos_card';
+        if (payMethod === 'pos_cash') openSession.cashSales = roundMoney(openSession.cashSales + netDifference);
+        else if (payMethod === 'pos_upi') {
+          openSession.upiSales = roundMoney((openSession.upiSales ?? 0) + netDifference);
+          openSession.cardSales = roundMoney(openSession.cardSales + netDifference);
+        } else {
+          openSession.cardSales = roundMoney(openSession.cardSales + netDifference);
+        }
+      }
+      orig.history.unshift({
+        at: now,
+        actor: user.name,
+        event: replacementLines.length > 0 ? `POS exchange processed (${rma.rmaNumber})` : `POS return processed (${rma.rmaNumber})`,
+        note: `Net difference: ${netDifference.toFixed(2)} ${orig.currency}`,
+      });
+      orig.updatedAt = now;
+
+      return { rma, creditAmount, replacementTotal, netDifference };
+    });
+
+    this.storefrontCache?.invalidateStore(store.slug);
+    return res;
+  }
+
+  async createPosServiceOrder(user: MerchantUser, storeId: string, body: CreatePosServiceOrderDto) {
+    this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.POS_OPERATORS);
+    if (!body.customerName?.trim()) throw new BadRequestException('Customer name is required for service/commission orders.');
+    const ticket = await this.commerceRepo.runTransaction((draft) => {
+      draft.posServiceOrders = draft.posServiceOrders ?? [];
+      const items = body.items ?? [];
+      const totalEstimate = roundMoney(items.reduce((s, i) => s + i.unitPrice * i.quantity, 0));
+      const now = new Date().toISOString();
+      const record: PosServiceOrder = {
+        id: makeId(ID_PREFIXES.POS_SERVICE_ORDER),
+        storeId,
+        tenantId: user.tenantId,
+        ticketNumber: makeNumericCode(ID_PREFIXES.POS_SERVICE_NUMBER, 1000, 9999),
+        customerId: body.customerId,
+        customerName: body.customerName.trim(),
+        customerPhone: body.customerPhone?.trim(),
+        kind: body.kind,
+        status: 'intake',
+        scheduledAt: body.scheduledAt,
+        assignee: body.assignee || user.name,
+        intakeDetails: body.intakeDetails ?? {},
+        items,
+        totalEstimate,
+        depositPaid: Math.max(0, Number(body.depositPaid) || 0),
+        createdAt: now,
+        updatedAt: now,
+      };
+      draft.posServiceOrders.unshift(record);
+      return record;
+    });
+    return { serviceOrder: ticket };
+  }
+
+  async updatePosServiceOrder(user: MerchantUser, storeId: string, ticketId: string, body: UpdatePosServiceOrderDto) {
+    this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.POS_OPERATORS);
+    const ticket = await this.commerceRepo.runTransaction((draft) => {
+      draft.posServiceOrders = draft.posServiceOrders ?? [];
+      const found = draft.posServiceOrders.find((t) => t.id === ticketId && t.storeId === storeId && t.tenantId === user.tenantId);
+      if (!found) throw new BadRequestException('Service order not found.');
+      found.status = body.status;
+      if (body.assignee !== undefined) found.assignee = body.assignee;
+      found.updatedAt = new Date().toISOString();
+      return found;
+    });
+    return { serviceOrder: ticket };
   }
 }

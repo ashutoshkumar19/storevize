@@ -185,6 +185,8 @@ export interface Store {
   timezone: string;
   customDomain: string;
   activeThemeId: ThemeId;
+  industryId?: string;
+  storeTypeMode?: 'preset' | 'custom';
   published: boolean;
   environmentMode?: 'sandbox' | 'production';
   seoTitle: string;
@@ -282,6 +284,7 @@ export interface Product {
   productOptions?: ProductOption[];
   attributes: Record<string, string>;
   customFields: Record<string, string>;
+  compatibility?: Omit<ProductCompatibilityRecord, 'id' | 'storeId' | 'tenantId' | 'productId'>[];
   volumeTiers: VolumeTier[];
   bundleItems: BundleItem[];
   subscriptionInterval?: 'weekly' | 'monthly' | 'quarterly' | 'annual';
@@ -399,9 +402,12 @@ export interface OrderItem {
   sku: string;
   quantity: number;
   unitPrice: number;
+  taxAmount?: number;
   lineTotal: number;
   image?: string;
   selectedOptions?: Record<string, string | string[]>;
+  serialNumbers?: string[];
+  notes?: string;
 }
 
 export interface OrderHistoryEvent {
@@ -563,27 +569,59 @@ export interface SupportTicket {
 export type PageSectionType =
   | 'promo-banner'
   | 'hero'
+  | 'finder-bar'
   | 'featured-products'
-  | 'editorial-story'
   | 'collection-grid'
+  | 'shop-the-look'
+  | 'comparison-matrix'
+  | 'specs-spotlight'
+  | 'editorial-story'
+  | 'maker-provenance'
+  | 'faq-accordion'
   | 'testimonials'
   | 'gallery'
   | 'newsletter'
-  | 'custom-notice';
+  | 'custom-notice'
+  | 'rich-html';
+
+export type LinkTargetType =
+  | 'system'
+  | 'cms_page'
+  | 'product'
+  | 'category'
+  | 'collection'
+  | 'anchor'
+  | 'external';
+
+export interface LinkTargetRef {
+  type: LinkTargetType;
+  refId?: string;
+  slug?: string;
+  url?: string;
+  label?: string;
+}
 
 export interface PageSection {
   id: string;
   type: PageSectionType;
   visible: boolean;
+  visibility?: {
+    desktop?: boolean;
+    tablet?: boolean;
+    mobile?: boolean;
+  };
   title: string;
   subtitle: string;
   ctaLabel?: string;
   ctaTarget?: string;
+  ctaLinkRef?: LinkTargetRef;
   secondaryCtaLabel?: string;
   secondaryCtaTarget?: string;
+  secondaryCtaLinkRef?: LinkTargetRef;
   badgeText?: string;
   imageUrl?: string;
   body?: string;
+  htmlContent?: string;
   alignment?: 'left' | 'center' | 'right';
   imagePosition?: 'left' | 'right' | 'background' | 'top';
   layoutVariant?: 'default' | 'compact' | 'spacious' | 'split' | 'full-bleed';
@@ -592,15 +630,18 @@ export interface PageSection {
   backgroundColor?: string;
   textColor?: string;
   overlayOpacity?: number;
-  items?: { title: string; quote?: string; author?: string; role?: string; image?: string }[];
+  items?: { title: string; subtitle?: string; quote?: string; author?: string; role?: string; image?: string; target?: string; linkRef?: LinkTargetRef }[];
 }
 
 export interface StorefrontNavLink {
   id: string;
   label: string;
   target: string;
+  linkRef?: LinkTargetRef;
   visible: boolean;
+  openInNewTab?: boolean;
   column?: 'shop' | 'company' | 'support';
+  children?: StorefrontNavLink[];
 }
 
 export interface ThemeConfig {
@@ -633,6 +674,10 @@ export interface ThemeConfig {
   gridColumns?: 2 | 3 | 4;
   sectionSpacing?: 'compact' | 'comfortable' | 'spacious';
   heroLayoutOverride?: string;
+  pageArchitectureOverride?: string;
+  pdpArchitectureOverride?: string;
+  cardVariantOverride?: string;
+  industryWidgetOverrides?: Record<string, boolean>;
   logoText?: string;
   logoImageUrl?: string;
   faviconUrl?: string;
@@ -649,15 +694,34 @@ export interface ThemeConfig {
   previousSnapshots: { savedAt: string; themeId: ThemeId; uiLibrary?: UiLibraryId; primaryColor: string; accentColor: string; sections: PageSection[] }[];
 }
 
+export type PagePlacementLocation =
+  | 'header'
+  | 'footer_shop'
+  | 'footer_company'
+  | 'footer_support'
+  | 'pdp_tab'
+  | 'pdp_callout'
+  | 'checkout_notice'
+  | 'announcement';
+
 export interface CmsPage {
   id: string;
   storeId: string;
   tenantId: string;
   slug: string;
   title: string;
-  kind: 'page' | 'blog';
+  kind: 'page' | 'blog' | 'policy' | 'landing';
   status: 'published' | 'draft';
   content: string;
+  blocks?: PageSection[];
+  placements?: PagePlacementLocation[];
+  layoutSettings?: {
+    containerWidth?: 'narrow' | 'standard' | 'wide' | 'full';
+    showHeader?: boolean;
+    showFooter?: boolean;
+    showBreadcrumb?: boolean;
+    hideOnMobile?: boolean;
+  };
   seoTitle: string;
   seoDescription: string;
   updatedAt: string;
@@ -779,9 +843,252 @@ export interface PosRegisterSession {
   openingFloat: number;
   cashSales: number;
   cardSales: number;
+  upiSales?: number;
+  taxCollected?: number;
+  refundsTotal?: number;
+  countedCash?: number;
+  cashVariance?: number;
   orderCount: number;
   openedAt: string;
   closedAt?: string;
+}
+
+export interface PosHeldCart {
+  id: string;
+  storeId: string;
+  tenantId: string;
+  warehouseId: string;
+  label: string;
+  cashierName: string;
+  customerId?: string;
+  customerName?: string;
+  customerEmail?: string;
+  discountPercent: number;
+  items: {
+    productId: string;
+    variantId?: string;
+    title: string;
+    sku: string;
+    unitPrice: number;
+    quantity: number;
+    serialNumbers?: string[];
+    notes?: string;
+  }[];
+  context?: Record<string, string>;
+  createdAt: string;
+}
+
+export interface PosServiceOrder {
+  id: string;
+  storeId: string;
+  tenantId: string;
+  ticketNumber: string;
+  orderId?: string;
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  kind: 'service_bay' | 'alteration' | 'custom_commission' | 'assembly_delivery';
+  status: 'intake' | 'in_progress' | 'ready' | 'completed' | 'cancelled';
+  scheduledAt?: string;
+  assignee?: string;
+  intakeDetails: Record<string, string>;
+  items: { productId?: string; title: string; quantity: number; unitPrice: number }[];
+  totalEstimate: number;
+  depositPaid: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AttributeFieldType =
+  | 'text'
+  | 'number'
+  | 'select'
+  | 'multiselect'
+  | 'boolean'
+  | 'date'
+  | 'dimensions'
+  | 'range'
+  | 'compatibility'
+  | 'rich_text';
+
+export interface AttributeValidationRule {
+  required?: boolean;
+  min?: number;
+  max?: number;
+  pattern?: string;
+  patternMessage?: string;
+}
+
+export interface AttributeFieldDef {
+  key: string;
+  label: string;
+  groupId: string;
+  type: AttributeFieldType;
+  enabled: boolean;
+  placeholder?: string;
+  helpText?: string;
+  unit?: string;
+  options?: string[];
+  validation?: AttributeValidationRule;
+  filterable?: boolean;
+  sortable?: boolean;
+  searchable?: boolean;
+  showOnCard?: boolean;
+  showOnPdp?: boolean;
+  showInPos?: boolean;
+  sortOrder: number;
+}
+
+export interface AttributeGroupDef {
+  id: string;
+  label: string;
+  description?: string;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface VariantPresetDef {
+  id: string;
+  label: string;
+  axes: { name: string; defaultValues: string[] }[];
+}
+
+export interface SearchFacetDef {
+  key: string;
+  label: string;
+  type: 'checkbox' | 'swatch' | 'range' | 'compatibility' | 'boolean';
+  attributeKey: string;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface SortOptionDef {
+  id: string;
+  label: string;
+  field: string;
+  direction: 'asc' | 'desc';
+  enabled: boolean;
+}
+
+export interface InventoryWorkflowProfile {
+  trackVariants: boolean;
+  trackSerialNumbers: boolean;
+  serialLabel?: string;
+  trackBatchesAndExpiry: boolean;
+  batchLabel?: string;
+  allowMadeToOrder: boolean;
+  defaultLeadTimeDays?: number;
+  trackAssemblyParts: boolean;
+  requiresFreightMetadata: boolean;
+  lowStockDefaultThreshold: number;
+}
+
+export type PosModuleId =
+  | 'variant_matrix'
+  | 'vehicle_fitment'
+  | 'service_bay'
+  | 'serial_imei_capture'
+  | 'isbn_lookup'
+  | 'deposit_layaway'
+  | 'delivery_scheduling'
+  | 'custom_commission'
+  | 'fast_exchange'
+  | 'customer_loyalty'
+  | 'hold_cart'
+  | 'gift_receipt';
+
+export interface PosWorkflowProfile {
+  enabledModules: PosModuleId[];
+  requireCustomerForService: boolean;
+  requireSerialOnCheckout: boolean;
+  enableTaxCalculation: boolean;
+  maxCashierDiscountPercent: number;
+  managerApprovalThresholdPercent: number;
+  receiptFooterTemplate: string;
+  quickFilterAttributes: string[];
+}
+
+export interface StorefrontCapabilityProfile {
+  enableCompatibilityFinder: boolean;
+  finderTitle?: string;
+  finderFields?: string[];
+  enableSizeGuide: boolean;
+  enableSpecComparison: boolean;
+  enableDimensionVisualizer: boolean;
+  enableCustomizationNotes: boolean;
+  enableBookExcerpt: boolean;
+  recommendedHeroLayout?: string;
+  recommendedCardVariant?: string;
+  recommendedThemeIds: ThemeId[];
+}
+
+export interface IndustryBlueprint {
+  id: string;
+  slug: string;
+  name: string;
+  tagline: string;
+  description: string;
+  icon: string;
+  version: number;
+  isSystem: boolean;
+  tenantId?: string;
+  defaultCategories: { name: string; slug: string; description: string; children?: { name: string; slug: string; description: string }[] }[];
+  attributeGroups: AttributeGroupDef[];
+  attributeDefinitions: AttributeFieldDef[];
+  variantPresets: VariantPresetDef[];
+  searchFacets: SearchFacetDef[];
+  sortOptions: SortOptionDef[];
+  inventoryProfile: InventoryWorkflowProfile;
+  posProfile: PosWorkflowProfile;
+  storefrontProfile: StorefrontCapabilityProfile;
+}
+
+export interface StoreIndustryConfig {
+  id: string;
+  storeId: string;
+  tenantId: string;
+  industryId: string;
+  industryName: string;
+  blueprintVersion: number;
+  attributeGroups: AttributeGroupDef[];
+  attributeDefinitions: AttributeFieldDef[];
+  variantPresets: VariantPresetDef[];
+  searchFacets: SearchFacetDef[];
+  sortOptions: SortOptionDef[];
+  inventoryProfile: InventoryWorkflowProfile;
+  posProfile: PosWorkflowProfile;
+  storefrontProfile: StorefrontCapabilityProfile;
+  customizedKeys: string[];
+  updatedAt: string;
+}
+
+export interface ProductCompatibilityRecord {
+  id: string;
+  storeId: string;
+  tenantId: string;
+  productId: string;
+  dimensionType: 'vehicle' | 'device' | 'universal';
+  make: string;
+  model: string;
+  yearFrom?: number;
+  yearTo?: number;
+  trim?: string;
+  notes?: string;
+}
+
+export interface InventoryUnitRecord {
+  id: string;
+  storeId: string;
+  tenantId: string;
+  productId: string;
+  variantId?: string;
+  warehouseId: string;
+  serialOrVin: string;
+  batchOrIsbn?: string;
+  status: 'available' | 'reserved' | 'sold' | 'service' | 'damaged';
+  expiryOrWarrantyEnd?: string;
+  metadata?: Record<string, string>;
+  createdAt: string;
 }
 
 export interface BackgroundJob {
@@ -1119,6 +1426,12 @@ export interface DatabaseState {
   automationRules: AutomationRule[];
   automationLogs: AutomationExecutionLog[];
   posSessions: PosRegisterSession[];
+  posHeldCarts?: PosHeldCart[];
+  posServiceOrders?: PosServiceOrder[];
+  industryBlueprints?: IndustryBlueprint[];
+  storeIndustryConfigs?: StoreIndustryConfig[];
+  productCompatibility?: ProductCompatibilityRecord[];
+  inventoryUnits?: InventoryUnitRecord[];
   wishlists: WishlistRecord[];
   backgroundJobs: BackgroundJob[];
   auditLogs: AuditLog[];

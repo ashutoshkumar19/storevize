@@ -83,6 +83,10 @@ export class StorefrontRepository {
         'currencies',
         (c) => store.supportedCurrencies.includes(c.code) || c.code === store.defaultCurrency,
       ),
+      compatibility: this.baseRepo.findAll(
+        'productCompatibility',
+        (pc) => pc.storeId === store.id && pc.tenantId === store.tenantId,
+      ),
     };
   }
 

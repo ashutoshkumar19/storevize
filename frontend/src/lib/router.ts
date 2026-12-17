@@ -14,6 +14,7 @@ const ADMIN_SECTIONS = new Set<AdminSection>([
   'markets',
   'connectors',
   'integrations',
+  'industry',
   'settings',
 ]);
 

@@ -85,6 +85,42 @@ export class StorefrontController {
     return result.payload;
   }
 
+  @Get(':slug/catalog/search')
+  searchCatalog(
+    @Param('slug') slug: string,
+    @Query('q') q?: string,
+    @Query('categoryId') categoryId?: string,
+    @Query('inStock') inStock?: string,
+    @Query('minPrice') minPrice?: string,
+    @Query('maxPrice') maxPrice?: string,
+    @Query('sort') sort?: string,
+    @Query('facets') facets?: string,
+    @Query('compatMake') compatMake?: string,
+    @Query('compatModel') compatModel?: string,
+    @Query('compatYear') compatYear?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('locale') locale?: string,
+    @Headers('authorization') authHeader?: string,
+  ) {
+    return this.storefrontService.searchCatalog(slug, {
+      q,
+      categoryId,
+      inStock,
+      minPrice,
+      maxPrice,
+      sort,
+      facets,
+      compatMake,
+      compatModel,
+      compatYear,
+      page,
+      limit,
+      locale,
+      authHeader,
+    });
+  }
+
   @Post(':slug/quote')
   quoteCheckout(@Param('slug') slug: string, @Body() body: QuoteCheckoutDto) {
     return this.storefrontService.quoteCheckout(slug, body);
@@ -257,15 +293,40 @@ export class StorefrontController {
   }
 
   private resolveSafeOrigin(req: Request, slug: string): string {
-    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const proto = String(req.protocol || 'http').toLowerCase();
     const safeProto = proto === 'https' ? 'https' : 'http';
-    const hostOnly = rawHost.split(':')[0].toLowerCase();
-    const appOrigin = process.env.APP_URL || 'http://localhost:3000';
-    if (hostOnly === 'localhost' || hostOnly === '127.0.0.1') {
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '')
+      .split(',')[0]
+      .trim();
+    const appOrigin = (process.env.APP_URL || 'http://localhost:3000').replace(/\/+$/, '');
+
+    let parsedHost = '';
+    try {
+      parsedHost = new URL(`${safeProto}://${rawHost}`).hostname.toLowerCase();
+    } catch {
+      return appOrigin;
+    }
+
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      (parsedHost === 'localhost' || parsedHost === '127.0.0.1' || parsedHost === '::1' || parsedHost === '[::1]')
+    ) {
+      const referer = req.headers.referer;
+      if (referer) {
+        try {
+          const refUrl = new URL(referer);
+          const refHost = refUrl.hostname.toLowerCase();
+          if (refHost === 'localhost' || refHost === '127.0.0.1' || refHost === '[::1]') {
+            return refUrl.origin;
+          }
+        } catch {
+          // ignore malformed referer
+        }
+      }
       return `${safeProto}://${rawHost}`;
     }
-    const resolved = this.storefrontService.resolveHost(hostOnly);
+
+    const resolved = this.storefrontService.resolveHost(parsedHost);
     if (resolved.resolved && resolved.storeSlug === slug) {
       return `${safeProto}://${rawHost}`;
     }
@@ -275,7 +336,7 @@ export class StorefrontController {
     } catch {
       // fall through
     }
-    return appOrigin.replace(/\/+$/, '');
+    return appOrigin;
   }
 
   @Get(':slug/auth/:provider/start')
@@ -296,13 +357,14 @@ export class StorefrontController {
     @Query('code') code: string | undefined,
     @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
+    @Query('error_description') errorDescription: string | undefined,
     @Req() req: Request,
     @Res() res: Response,
   ) {
     const redirectUrl = await this.storefrontService.handleSocialAuthCallback(
       slug,
       provider,
-      { code, state, error },
+      { code, state, error, error_description: errorDescription },
       this.resolveSafeOrigin(req, slug),
     );
     res.redirect(303, redirectUrl);
@@ -312,14 +374,14 @@ export class StorefrontController {
   async socialAuthCallbackPost(
     @Param('slug') slug: string,
     @Param('provider') provider: string,
-    @Body() body: { code?: string; state?: string; error?: string; user?: string },
+    @Body() body: { code?: string; state?: string; error?: string; error_description?: string; user?: string },
     @Req() req: Request,
     @Res() res: Response,
   ) {
     const redirectUrl = await this.storefrontService.handleSocialAuthCallback(
       slug,
       provider,
-      body,
+      body ?? {},
       this.resolveSafeOrigin(req, slug),
     );
     res.redirect(303, redirectUrl);

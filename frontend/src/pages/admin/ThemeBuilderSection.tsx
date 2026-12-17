@@ -35,7 +35,9 @@ import { SectionHeader } from '../../components/ui/Primitives';
 import { apiRequest, getStorefrontLaunchUrl, uploadStoreImage } from '../../lib/api';
 import { THEME_HERO_LAYOUTS, THEME_INDUSTRY_GROUPS } from '../../../../shared/theme-catalog';
 import { getContrastRatio, getContrastTextColor } from '../../../../shared/theme-utils';
-import type { PageSection, PageSectionType, Product, Store, StorefrontNavLink, ThemeConfig, ThemeId, UiLibraryId } from '../../../../shared/types';
+import type { Category, CmsPage, PageSection, PageSectionType, Product, Store, StorefrontNavLink, ThemeConfig, ThemeId, UiLibraryId } from '../../../../shared/types';
+import { CustomPagesPanel } from '../../components/admin/theme-builder/CustomPagesPanel';
+import { LinkMentionInput } from '../../components/admin/theme-builder/LinkMentionInput';
 import { useAppStore } from '../../store/useAppStore';
 import { StorefrontEngine, type VisualEditSelection } from '../storefront/StorefrontEngine';
 import { ALL_THEMES_ALPHABETICAL, UI_LIBRARIES, UI_LIBRARY_MAP } from '../storefront/theme-definitions';
@@ -84,6 +86,42 @@ const SECTION_TEMPLATES: { type: PageSectionType; label: string; defaultTitle: s
     defaultTitle: 'Studio Dispatches',
     defaultSubtitle: 'Receive small-batch edition releases and seasonal notes.',
   },
+  {
+    type: 'finder-bar',
+    label: 'Vehicle / Device Compatibility Finder',
+    defaultTitle: 'Find Exact Fit Parts & Accessories',
+    defaultSubtitle: 'Select your model year, make, and trim to filter compatible inventory.',
+  },
+  {
+    type: 'comparison-matrix',
+    label: 'Spec Comparison Matrix',
+    defaultTitle: 'Side-by-Side Technical Comparison',
+    defaultSubtitle: 'Compare specifications and performance ratings across top models.',
+  },
+  {
+    type: 'shop-the-look',
+    label: 'Shop the Look / Curated Bundle',
+    defaultTitle: 'Styled Together',
+    defaultSubtitle: 'Complete seasonal looks and curated ensembles.',
+  },
+  {
+    type: 'maker-provenance',
+    label: 'Artisan Maker Provenance',
+    defaultTitle: 'Crafted by Master Artisans',
+    defaultSubtitle: 'Traceable heritage materials and small-batch provenance.',
+  },
+  {
+    type: 'faq-accordion',
+    label: 'FAQ & Policy Accordion',
+    defaultTitle: 'Frequently Asked Questions',
+    defaultSubtitle: 'Sizing, compatibility, shipping, and warranty answers.',
+  },
+  {
+    type: 'rich-html',
+    label: 'Custom Rich HTML Block',
+    defaultTitle: 'Custom Notice & Editorial Block',
+    defaultSubtitle: 'Embed formatted announcements, tables, or policy callouts.',
+  },
 ];
 
 export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; onStoreUpdated: (s: Store) => void }) {
@@ -97,7 +135,9 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [switchingTheme, setSwitchingTheme] = useState<ThemeId | null>(null);
-  const [activeTab, setActiveTab] = useState<'themes' | 'uilib' | 'builder' | 'tokens' | 'social'>('themes');
+  const [activeTab, setActiveTab] = useState<'themes' | 'uilib' | 'builder' | 'pages' | 'tokens' | 'social'>('themes');
+  const [cmsPages, setCmsPages] = useState<CmsPage[]>([]);
+  const [catalogCategories, setCatalogCategories] = useState<Category[]>([]);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [previewSubPage, setPreviewSubPage] = useState<'home' | 'catalog' | 'product' | 'account'>('home');
@@ -175,8 +215,18 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
   const loadTheme = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiRequest<{ themeConfig: ThemeConfig }>(`/stores/${store.id}/growth/theme`);
+      const [res, mktRes, catRes] = await Promise.all([
+        apiRequest<{ themeConfig: ThemeConfig }>(`/stores/${store.id}/growth/theme`),
+        apiRequest<{ cmsPages: CmsPage[] }>(`/stores/${store.id}/growth/marketing`).catch(() => ({ cmsPages: [] })),
+        apiRequest<{ products: Product[]; categories: Category[] }>(`/stores/${store.id}/catalog/products`).catch(() => ({
+          products: [],
+          categories: [],
+        })),
+      ]);
       setRawConfig(res.themeConfig);
+      setCmsPages(mktRes.cmsPages || []);
+      setCatalogProducts(catRes.products || []);
+      setCatalogCategories(catRes.categories || []);
       setUndoStack([]);
       setRedoStack([]);
       setPublishedConfig(structuredClone(res.themeConfig));
@@ -260,6 +310,10 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
           gridColumns: config.gridColumns,
           sectionSpacing: config.sectionSpacing,
           heroLayoutOverride: config.heroLayoutOverride,
+          pageArchitectureOverride: config.pageArchitectureOverride,
+          pdpArchitectureOverride: config.pdpArchitectureOverride,
+          cardVariantOverride: config.cardVariantOverride,
+          industryWidgetOverrides: config.industryWidgetOverrides,
           logoText: config.logoText,
           logoImageUrl: config.logoImageUrl,
           faviconUrl: config.faviconUrl,
@@ -432,6 +486,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
               ['themes', `Theme Gallery (${ALL_THEMES_ALPHABETICAL.length})`],
               ['uilib', `UI Component Libraries (${UI_LIBRARIES.length})`],
               ['builder', `Page Sections (${config.sections.length})`],
+              ['pages', `Pages & Placements (${cmsPages.length})`],
               ['tokens', 'Design Tokens & Banner'],
               ['social', 'Social Logins'],
             ] as const
@@ -967,12 +1022,36 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                     />
                   </div>
                   <div>
+                    <label className="text-xs font-medium text-[#5C6B7A] dark:text-slate-400 block mb-1">Primary CTA Target (Type @)</label>
+                    <LinkMentionInput
+                      value={selectedSection.ctaTarget || ''}
+                      linkRef={selectedSection.ctaLinkRef}
+                      onChange={(target, linkRef) => updateSelectedSection({ ctaTarget: target, ctaLinkRef: linkRef })}
+                      cmsPages={cmsPages}
+                      categories={catalogCategories}
+                      products={catalogProducts}
+                      sections={config.sections}
+                    />
+                  </div>
+                  <div>
                     <label className="text-xs font-medium text-[#5C6B7A] dark:text-slate-400 block mb-1">Secondary CTA Label</label>
                     <input
                       value={selectedSection.secondaryCtaLabel || ''}
                       onChange={(e) => updateSelectedSection({ secondaryCtaLabel: e.target.value })}
                       placeholder="e.g. Learn More"
                       className="w-full px-3 py-2 text-sm rounded-md border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 text-[#1C2532] dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-[#5C6B7A] dark:text-slate-400 block mb-1">Secondary CTA Target (Type @)</label>
+                    <LinkMentionInput
+                      value={selectedSection.secondaryCtaTarget || ''}
+                      linkRef={selectedSection.secondaryCtaLinkRef}
+                      onChange={(target, linkRef) => updateSelectedSection({ secondaryCtaTarget: target, secondaryCtaLinkRef: linkRef })}
+                      cmsPages={cmsPages}
+                      categories={catalogCategories}
+                      products={catalogProducts}
+                      sections={config.sections}
                     />
                   </div>
                 </div>
@@ -1787,13 +1866,18 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                         placeholder="Label"
                         className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
                       />
-                      <input
+                      <LinkMentionInput
                         value={activeHdrLink.target}
-                        onChange={(e) =>
-                          patchDraft({ headerLinks: hdrLinks.map((l) => (l.id === activeHdrLink.id ? { ...l, target: e.target.value } : l)) })
+                        linkRef={activeHdrLink.linkRef}
+                        onChange={(target, linkRef) =>
+                          patchDraft({
+                            headerLinks: hdrLinks.map((l) => (l.id === activeHdrLink.id ? { ...l, target, linkRef } : l)),
+                          })
                         }
-                        placeholder="catalog | account | home | cms:about | https://..."
-                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                        cmsPages={cmsPages}
+                        categories={catalogCategories}
+                        products={catalogProducts}
+                        sections={config.sections}
                       />
                     </div>
                   )}
@@ -1876,13 +1960,56 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                       />
                     </div>
                     <div>
-                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">CTA Target</label>
-                      <input
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">CTA Target (Type @)</label>
+                      <LinkMentionInput
                         value={activeSec.ctaTarget || ''}
-                        onChange={(e) => patchSection(activeSec.id, { ctaTarget: e.target.value })}
-                        placeholder="catalog | account | #id"
-                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                        linkRef={activeSec.ctaLinkRef}
+                        onChange={(target, linkRef) => patchSection(activeSec.id, { ctaTarget: target, ctaLinkRef: linkRef })}
+                        cmsPages={cmsPages}
+                        categories={catalogCategories}
+                        products={catalogProducts}
+                        sections={config.sections}
                       />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Secondary CTA Label</label>
+                      <input
+                        value={activeSec.secondaryCtaLabel || ''}
+                        onChange={(e) => patchSection(activeSec.id, { secondaryCtaLabel: e.target.value })}
+                        placeholder="Optional button"
+                        className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Secondary Target (Type @)</label>
+                      <LinkMentionInput
+                        value={activeSec.secondaryCtaTarget || ''}
+                        linkRef={activeSec.secondaryCtaLinkRef}
+                        onChange={(target, linkRef) => patchSection(activeSec.id, { secondaryCtaTarget: target, secondaryCtaLinkRef: linkRef })}
+                        cmsPages={cmsPages}
+                        categories={catalogCategories}
+                        products={catalogProducts}
+                        sections={config.sections}
+                      />
+                    </div>
+                  </div>
+                  <div className="p-2 rounded border border-[#DCE3EC] dark:border-slate-800 space-y-1">
+                    <span className="block text-[11px] font-medium text-[#5C6B7A] dark:text-slate-400">Responsive Visibility</span>
+                    <div className="flex items-center gap-3">
+                      {(['desktop', 'tablet', 'mobile'] as const).map((bp) => (
+                        <label key={bp} className="inline-flex items-center gap-1 capitalize cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeSec.visibility?.[bp] !== false}
+                            onChange={(e) =>
+                              patchSection(activeSec.id, {
+                                visibility: { ...(activeSec.visibility ?? {}), [bp]: e.target.checked },
+                              })
+                            }
+                          />
+                          {bp}
+                        </label>
+                      ))}
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -1950,22 +2077,49 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                       />
                     </div>
                     <div>
-                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">Grid Columns</label>
+                      <label className="block text-[#5C6B7A] dark:text-slate-400 mb-1">
+                        Grid Columns
+                        {![
+                          'featured-products',
+                          'collection-grid',
+                          'testimonials',
+                          'gallery',
+                          'shop-the-look',
+                          'maker-provenance',
+                          'specs-spotlight',
+                          'comparison-matrix',
+                        ].includes(activeSec.type) && (
+                          <span className="ml-1 text-[10px] text-amber-600 dark:text-amber-400">(Grid sections)</span>
+                        )}
+                      </label>
                       <div className="grid grid-cols-3 gap-1">
-                        {([2, 3, 4] as const).map((cols) => (
-                          <button
-                            key={cols}
-                            type="button"
-                            onClick={() => patchSection(activeSec.id, { columns: cols })}
-                            className={`py-1 rounded border font-mono-tabular text-[11px] font-semibold ${
-                              (activeSec.columns || config.gridColumns || 3) === cols
-                                ? 'bg-[#1875F0] text-white border-[#1875F0]'
-                                : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 text-[#5C6B7A] dark:text-slate-300'
-                            }`}
-                          >
-                            {cols} Col
-                          </button>
-                        ))}
+                        {([2, 3, 4] as const).map((cols) => {
+                          const supportsGrid = [
+                            'featured-products',
+                            'collection-grid',
+                            'testimonials',
+                            'gallery',
+                            'shop-the-look',
+                            'maker-provenance',
+                            'specs-spotlight',
+                            'comparison-matrix',
+                          ].includes(activeSec.type);
+                          return (
+                            <button
+                              key={cols}
+                              type="button"
+                              disabled={!supportsGrid}
+                              onClick={() => patchSection(activeSec.id, { columns: cols })}
+                              className={`py-1 rounded border font-mono-tabular text-[11px] font-semibold disabled:opacity-45 disabled:cursor-not-allowed ${
+                                (activeSec.columns || config.gridColumns || 3) === cols
+                                  ? 'bg-[#1875F0] text-white border-[#1875F0]'
+                                  : 'border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 text-[#5C6B7A] dark:text-slate-300'
+                              }`}
+                            >
+                              {cols} Col
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
@@ -2087,6 +2241,15 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                       />
                     </div>
                   </div>
+                  {(activeSec.backgroundColor || activeSec.textColor) && (
+                    <button
+                      type="button"
+                      onClick={() => patchSection(activeSec.id, { backgroundColor: undefined, textColor: undefined })}
+                      className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 text-[11px] font-medium text-[#5C6B7A] dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Reset Bg / Text Colors
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -2141,13 +2304,19 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                         }
                         className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
                       />
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <input
+                      <div className="space-y-1.5">
+                        <LinkMentionInput
                           value={activeFtrLink.target}
-                          onChange={(e) =>
-                            patchDraft({ footerLinks: ftrLinks.map((l) => (l.id === activeFtrLink.id ? { ...l, target: e.target.value } : l)) })
+                          linkRef={activeFtrLink.linkRef}
+                          onChange={(target, linkRef) =>
+                            patchDraft({
+                              footerLinks: ftrLinks.map((l) => (l.id === activeFtrLink.id ? { ...l, target, linkRef } : l)),
+                            })
                           }
-                          className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono-tabular"
+                          cmsPages={cmsPages}
+                          categories={catalogCategories}
+                          products={catalogProducts}
+                          sections={config.sections}
                         />
                         <select
                           value={activeFtrLink.column || 'shop'}
@@ -2158,7 +2327,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                               ),
                             })
                           }
-                          className="px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
+                          className="w-full px-2 py-1 rounded border border-[#CBD5E1] dark:border-slate-700 bg-white dark:bg-slate-950"
                         >
                           <option value="shop">Storefront Col</option>
                           <option value="company">Company Col</option>
@@ -2337,6 +2506,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
           onReorderHeaderLinks: reorderHeaderLinks,
           onReorderFooterLinks: reorderFooterLinks,
           previewSubPage,
+          previewViewport: viewport,
         };
 
         return (
@@ -2552,6 +2722,15 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
                   {visualEditMode && renderInspectorPanel()}
                 </div>
               </div>
+            )}
+            {activeTab === 'pages' && (
+              <CustomPagesPanel
+                store={store}
+                cmsPages={cmsPages}
+                categories={catalogCategories}
+                products={catalogProducts}
+                onPagesChanged={setCmsPages}
+              />
             )}
             {mediaPickerTarget && (
               <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4" onClick={() => setMediaPickerTarget(null)}>

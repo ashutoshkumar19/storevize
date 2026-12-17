@@ -2,10 +2,26 @@ import type { SubscriptionPlanRecord, SupportTicket } from '../../../shared/type
 
 export interface AdjustStockDto {
   productId: string;
+  variantId?: string;
   warehouseId: string;
   delta: number;
   reason?: 'restock' | 'adjustment' | 'transfer';
   targetWarehouseId?: string;
+}
+
+export interface RegisterInventoryUnitDto {
+  productId: string;
+  variantId?: string;
+  warehouseId: string;
+  serialOrVin: string;
+  batchOrIsbn?: string;
+  expiryOrWarrantyEnd?: string;
+  metadata?: Record<string, string>;
+}
+
+export interface UpdateInventoryUnitDto {
+  status: 'available' | 'reserved' | 'sold' | 'service' | 'damaged';
+  warehouseId?: string;
 }
 
 export interface CreatePurchaseOrderDto {

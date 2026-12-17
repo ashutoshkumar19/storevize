@@ -1,8 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
 import crypto from 'node:crypto';
 import { sanitizeUrl } from '../../../../shared/commerce-engine';
 import { ID_PREFIXES, RBAC_ROLES } from '../../../../shared/constants';
-import type { Category, MerchantUser, Product } from '../../../../shared/types';
+import { validateProductAttributesAgainstConfig } from '../../../../shared/industry-blueprints';
+import type { Category, MerchantUser, Product, ProductCompatibilityRecord } from '../../../../shared/types';
 import { makeId, paginateItems, parseDto, slugify } from '../../common/validation.util';
 import { COMMERCE_DEFAULTS } from '../../config/backend.config';
 import { GENERATED_IMAGES } from '../../core/database/seed-data';
@@ -16,6 +17,7 @@ import {
   type UpsertCategoryDto,
 } from '../../dto/catalog.dto';
 import { AuthService } from '../auth/auth.service';
+import { IndustryRepository } from '../industry/industry.repository';
 import { CatalogRepository } from './catalog.repository';
 
 @Injectable()
@@ -23,6 +25,7 @@ export class CatalogService {
   constructor(
     @Inject(CatalogRepository) private readonly catalogRepo: CatalogRepository,
     @Inject(AuthService) private readonly auth: AuthService,
+    @Optional() @Inject(IndustryRepository) private readonly industryRepo?: IndustryRepository,
   ) {}
 
   listProducts(
@@ -41,7 +44,10 @@ export class CatalogService {
       if (categoryId !== 'all' && p.categoryId !== categoryId) return false;
       if (type !== 'all' && p.type !== type) return false;
       if (q) {
-        const hay = `${p.title} ${p.sku} ${p.barcode} ${p.tags.join(' ')} ${p.description}`.toLowerCase();
+        const attrText = Object.values(p.attributes ?? {}).join(' ');
+        const customText = Object.values(p.customFields ?? {}).join(' ');
+        const compatText = (p.compatibility ?? []).map((c) => `${c.make} ${c.model} ${c.trim ?? ''}`).join(' ');
+        const hay = `${p.title} ${p.sku} ${p.barcode} ${p.tags.join(' ')} ${p.description} ${attrText} ${customText} ${compatText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -57,8 +63,15 @@ export class CatalogService {
   }
 
   async createProduct(user: MerchantUser, storeId: string, body: unknown) {
-    this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.STORE_MANAGERS);
+    const store = this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.STORE_MANAGERS);
     const d = parseDto(productSchema, body, 'Invalid product fields.');
+    const industryConfig = this.industryRepo?.resolveOrBuildStoreConfig(store);
+    const attrCheck = validateProductAttributesAgainstConfig(d.attributes, industryConfig, {
+      strictRequired: d.status === 'active' && Object.keys(d.attributes ?? {}).length > 0,
+    });
+    if (!attrCheck.valid) {
+      throw new BadRequestException(attrCheck.errors.join(' '));
+    }
     const now = new Date().toISOString();
     const slug = `${slugify(d.title, 'product')}-${crypto.randomUUID().slice(0, 4)}`;
     const safeImages = d.images && d.images.length > 0 ? d.images.map(sanitizeUrl).filter(Boolean) : [GENERATED_IMAGES.ceramicVessel];
@@ -83,7 +96,7 @@ export class CatalogService {
         costPrice: d.costPrice,
         stock: d.stock,
         reservedStock: 0,
-        lowStockThreshold: d.lowStockThreshold,
+        lowStockThreshold: d.lowStockThreshold ?? industryConfig?.inventoryProfile.lowStockDefaultThreshold ?? 5,
         weightKg: d.weightKg,
         dimensionsCm: d.dimensionsCm,
         images: safeImages,
@@ -92,8 +105,9 @@ export class CatalogService {
         downloadUrl: d.downloadUrl ? sanitizeUrl(d.downloadUrl) : undefined,
         variants: Array.isArray(d.variants) ? d.variants : [],
         productOptions: Array.isArray(d.productOptions) ? d.productOptions : [],
-        attributes: d.attributes ?? {},
+        attributes: attrCheck.normalized,
         customFields: d.customFields ?? {},
+        compatibility: Array.isArray(d.compatibility) ? d.compatibility : undefined,
         volumeTiers: d.volumeTiers ?? [],
         bundleItems: d.bundleItems ?? [],
         subscriptionInterval: d.subscriptionInterval,
@@ -108,6 +122,24 @@ export class CatalogService {
         updatedAt: now,
       };
       draft.products.unshift(next);
+      if (Array.isArray(d.compatibility) && d.compatibility.length > 0) {
+        draft.productCompatibility = draft.productCompatibility ?? [];
+        for (const c of d.compatibility) {
+          draft.productCompatibility.push({
+            id: makeId(ID_PREFIXES.COMPATIBILITY),
+            storeId,
+            tenantId: user.tenantId,
+            productId: next.id,
+            dimensionType: c.dimensionType ?? 'vehicle',
+            make: c.make,
+            model: c.model,
+            yearFrom: c.yearFrom,
+            yearTo: c.yearTo,
+            trim: c.trim,
+            notes: c.notes,
+          });
+        }
+      }
       const defaultWh = draft.warehouses.find((w) => w.storeId === storeId && w.isDefault) ?? draft.warehouses.find((w) => w.storeId === storeId);
       if (defaultWh) {
         draft.warehouseStocks.push({
@@ -135,8 +167,16 @@ export class CatalogService {
   }
 
   async updateProduct(user: MerchantUser, storeId: string, productId: string, body: unknown) {
-    this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.STORE_MANAGERS);
+    const store = this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.STORE_MANAGERS);
     const valid = parseDto(productUpdateSchema, body, 'Invalid product update fields.');
+    const industryConfig = this.industryRepo?.resolveOrBuildStoreConfig(store);
+    if (valid.attributes) {
+      const attrCheck = validateProductAttributesAgainstConfig(valid.attributes, industryConfig, { strictRequired: false });
+      if (!attrCheck.valid) {
+        throw new BadRequestException(attrCheck.errors.join(' '));
+      }
+      valid.attributes = attrCheck.normalized;
+    }
     const updated = await this.catalogRepo.runTransaction((draft) => {
       const product = draft.products.find((p) => p.id === productId && p.storeId === storeId && p.tenantId === user.tenantId);
       if (!product) throw new BadRequestException('Product not found.');
@@ -145,13 +185,32 @@ export class CatalogService {
         'title', 'description', 'type', 'status', 'featured', 'categoryId', 'tags',
         'sku', 'barcode', 'price', 'compareAtPrice', 'costPrice', 'stock',
         'lowStockThreshold', 'weightKg', 'dimensionsCm', 'seoTitle', 'seoDescription',
-        'taxable', 'variants', 'productOptions', 'attributes', 'customFields', 'volumeTiers',
+        'taxable', 'variants', 'productOptions', 'attributes', 'customFields', 'compatibility', 'volumeTiers',
         'bundleItems', 'subscriptionInterval', 'subscriptionDiscountPercent', 'translations',
       ];
       for (const key of allowed) {
         const val = (valid as Record<string, unknown>)[key];
         if (val !== undefined) {
           (product as unknown as Record<string, unknown>)[key] = val;
+        }
+      }
+      if (Array.isArray(valid.compatibility)) {
+        draft.productCompatibility = (draft.productCompatibility ?? []).filter((c) => c.productId !== product.id);
+        for (const c of valid.compatibility) {
+          const rec: ProductCompatibilityRecord = {
+            id: makeId(ID_PREFIXES.COMPATIBILITY),
+            storeId,
+            tenantId: user.tenantId,
+            productId: product.id,
+            dimensionType: c.dimensionType ?? 'vehicle',
+            make: c.make,
+            model: c.model,
+            yearFrom: c.yearFrom,
+            yearTo: c.yearTo,
+            trim: c.trim,
+            notes: c.notes,
+          };
+          draft.productCompatibility.push(rec);
         }
       }
       if (valid.videoUrl !== undefined) {
@@ -242,14 +301,31 @@ export class CatalogService {
       const created: Product[] = [];
       const defaultCat = draft.categories.find((c) => c.storeId === storeId)?.id || '';
       const now = new Date().toISOString();
+      const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, '').toLowerCase());
+      const idxOf = (name: string) => headers.indexOf(name);
+      const titleIdx = idxOf('title') >= 0 ? idxOf('title') : 0;
+      const skuIdx = idxOf('sku') >= 0 ? idxOf('sku') : 1;
+      const priceIdx = idxOf('price') >= 0 ? idxOf('price') : 2;
+      const stockIdx = idxOf('stock') >= 0 ? idxOf('stock') : 3;
+      const typeIdx = idxOf('type') >= 0 ? idxOf('type') : 4;
+      const reservedCols = new Set(['title', 'sku', 'price', 'stock', 'type', 'barcode', 'description']);
+
       for (const row of lines.slice(1, COMMERCE_DEFAULTS.MAX_CSV_IMPORT_ROWS + 1)) {
-        const [titleRaw, skuRaw, priceRaw, stockRaw, typeRaw] = row.split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
-        const title = sanitizeCsvCell(titleRaw || '').slice(0, 160);
-        const sku = sanitizeCsvCell(skuRaw || '').slice(0, 60);
+        const cols = row.split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
+        const title = sanitizeCsvCell(cols[titleIdx] || '').slice(0, 160);
+        const sku = sanitizeCsvCell(cols[skuIdx] || '').slice(0, 60);
         if (!title || !sku) continue;
-        const price = Math.max(0, Number(priceRaw) || 0);
-        const stock = Math.max(0, Math.floor(Number(stockRaw) || 0));
+        const price = Math.max(0, Number(cols[priceIdx]) || 0);
+        const stock = Math.max(0, Math.floor(Number(cols[stockIdx]) || 0));
+        const typeRaw = cols[typeIdx] || '';
         const safeType = VALID_PRODUCT_TYPE_SET.has(typeRaw) ? (typeRaw as Product['type']) : 'physical';
+        const attributes: Record<string, string> = {};
+        headers.forEach((hdr, i) => {
+          const val = sanitizeCsvCell(cols[i] || '').trim();
+          if (!val || reservedCols.has(hdr)) return;
+          const attrKey = hdr.startsWith('attr:') ? hdr.slice(5) : hdr;
+          if (attrKey) attributes[attrKey] = val;
+        });
         const prod: Product = {
           id: makeId(ID_PREFIXES.PRODUCT),
           storeId,
@@ -273,7 +349,7 @@ export class CatalogService {
           dimensionsCm: '',
           images: [GENERATED_IMAGES.ceramicVessel],
           variants: [],
-          attributes: {},
+          attributes,
           customFields: {},
           volumeTiers: [],
           bundleItems: [],

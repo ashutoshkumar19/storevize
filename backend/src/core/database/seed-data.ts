@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { generateRequiredDnsRecords } from '../../../../shared/domain-dns-engine';
+import { buildStoreIndustryConfigFromBlueprint, getIndustryBlueprint } from '../../../../shared/industry-blueprints';
 import { THEME_DEFINITIONS } from '../../../../shared/theme-catalog';
 import type { DatabaseState, PageSection, ThemeConfig, ThemeId } from '../../../../shared/types';
 import { checkGatewayEnvConfigured } from '../../modules/storefront/payment-gateways.service';
@@ -212,6 +213,8 @@ export function createInitialSeedState(): DatabaseState {
         timezone: 'America/Los_Angeles',
         customDomain: 'shop.alderandloom.com',
         activeThemeId: 'minimal-luxury',
+        industryId: 'furniture',
+        storeTypeMode: 'preset',
         published: true,
         seoTitle: 'Alder & Loom — Architectural Home Objects & Lighting',
         seoDescription: 'Small-batch travertine lighting, hand-thrown stoneware, and woven merino textiles.',
@@ -239,6 +242,8 @@ export function createInitialSeedState(): DatabaseState {
         timezone: 'Europe/Berlin',
         customDomain: 'store.vektoraudio.io',
         activeThemeId: 'electronics-tech',
+        industryId: 'electronics',
+        storeTypeMode: 'preset',
         published: true,
         seoTitle: 'Vektor Audio — Precision Reference Monitors & Headphones',
         seoDescription: 'CNC-milled studio headphones, acoustic calibration kits, and balanced DAC hardware.',
@@ -266,6 +271,8 @@ export function createInitialSeedState(): DatabaseState {
         timezone: 'Europe/Paris',
         customDomain: 'solsticeatelier.co',
         activeThemeId: 'modern-fashion',
+        industryId: 'clothing',
+        storeTypeMode: 'preset',
         published: true,
         seoTitle: 'Solstice Atelier — Tailored Linen & Outerwear',
         seoDescription: 'Parisian studio outerwear cut from natural Belgian linen.',
@@ -1643,6 +1650,16 @@ export function createInitialSeedState(): DatabaseState {
         updatedAt: '2026-12-12T08:10:00Z',
       },
     ],
+    industryBlueprints: [],
+    storeIndustryConfigs: [
+      buildStoreIndustryConfigFromBlueprint('scfg_alder', 'store_alder', 'tenant_alder', getIndustryBlueprint('furniture')),
+      buildStoreIndustryConfigFromBlueprint('scfg_vektor', 'store_vektor', 'tenant_alder', getIndustryBlueprint('electronics')),
+      buildStoreIndustryConfigFromBlueprint('scfg_solstice', 'store_solstice', 'tenant_solstice', getIndustryBlueprint('clothing')),
+    ],
+    posHeldCarts: [],
+    posServiceOrders: [],
+    productCompatibility: [],
+    inventoryUnits: [],
   };
 }
 
@@ -1687,6 +1704,12 @@ export function createCleanProductionState(): DatabaseState {
     subscriptions: [],
     salesChannels: [],
     posSessions: [],
+    posHeldCarts: [],
+    posServiceOrders: [],
+    industryBlueprints: [],
+    storeIndustryConfigs: [],
+    productCompatibility: [],
+    inventoryUnits: [],
     wishlists: [],
     automationRules: [],
     automationLogs: [],

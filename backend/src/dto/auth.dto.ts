@@ -60,9 +60,24 @@ export const createStoreSchema = z.object({
     .string()
     .refine((v): v is UiLibraryId => isValidUiLibraryId(v), 'Unknown UI component library identifier')
     .default('native'),
+  industryId: z.string().max(64).default('general-retail'),
+  seedCategories: z.boolean().default(true),
+  customIndustryDefinition: z
+    .object({
+      name: z.string().min(2).max(80),
+      tagline: z.string().max(160).optional(),
+      baseBlueprintId: z.string().max(64).optional(),
+    })
+    .optional(),
 });
 
 export type CreateStoreDto = z.infer<typeof createStoreSchema>;
+
+const socialLoginProviderConfigSchema = z.object({
+  enabled: z.boolean(),
+  clientId: z.string().trim().max(240).optional(),
+  clientSecret: z.string().trim().max(4000).optional(),
+});
 
 export const updateStoreSchema = z.object({
   name: z.string().min(2).max(100).optional(),
@@ -79,14 +94,13 @@ export const updateStoreSchema = z.object({
   supportedCountries: z.array(z.string().min(2).max(3)).max(60).optional(),
   showRegionSelector: z.boolean().optional(),
   socialLogins: z
-    .record(
-      z.enum(['google', 'facebook', 'instagram', 'x', 'apple']),
-      z.object({
-        enabled: z.boolean(),
-        clientId: z.string().max(240).optional(),
-        clientSecret: z.string().max(240).optional(),
-      }),
-    )
+    .object({
+      google: socialLoginProviderConfigSchema.optional(),
+      facebook: socialLoginProviderConfigSchema.optional(),
+      instagram: socialLoginProviderConfigSchema.optional(),
+      x: socialLoginProviderConfigSchema.optional(),
+      apple: socialLoginProviderConfigSchema.optional(),
+    })
     .optional(),
   timezone: z.string().min(2).max(60).optional(),
   customDomain: z

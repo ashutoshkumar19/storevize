@@ -11,7 +11,7 @@
     "build": "vite build --config frontend/vite.config.ts",
     "preview": "vite preview --config frontend/vite.config.ts",
     "seed:sandbox": "tsx scripts/seed-sandbox.ts",
-    "test": "tsx --test shared/commerce-engine.test.ts shared/connectors.test.ts shared/domain-dns-engine.test.ts backend/src/tests/base-repository.test.ts backend/src/tests/swagger-and-uilibs.test.ts",
+    "test": "tsx --test shared/commerce-engine.test.ts shared/connectors.test.ts shared/domain-dns-engine.test.ts shared/industry-blueprints.test.ts shared/link-resolver.test.ts backend/src/tests/base-repository.test.ts backend/src/tests/swagger-and-uilibs.test.ts backend/src/tests/industry-pos-search.test.ts backend/src/tests/storefront-account-social.test.ts",
     "test:nfr": "tsx --test backend/src/tests/nfr-verification.test.ts && tsx --test backend/src/tests/themes-e2e-nfr.test.ts && tsx --test backend/src/tests/connectors-e2e-nfr.test.ts",
     "clean": "rm -rf dist frontend/dist backend/dist server.js",
     "lint": "tsc --noEmit"

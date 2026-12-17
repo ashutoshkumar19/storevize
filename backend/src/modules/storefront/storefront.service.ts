@@ -11,6 +11,7 @@ import { MetricsService } from '../../core/observability/metrics.service';
 import { getServerSigningSecret } from '../../core/security/runtime-secret';
 import { VaultService } from '../../core/security/vault.service';
 import { AuthService } from '../auth/auth.service';
+import { IndustryRepository } from '../industry/industry.repository';
 import {
   checkoutSchema,
   type CreateReviewDto,
@@ -42,12 +43,15 @@ export interface CachedResponseResult<T> {
 
 @Injectable()
 export class StorefrontService {
+  private appleJwksCache: { keys: Array<JsonWebKey & { kid?: string; alg?: string }>; expiresAt: number } | null = null;
+
   constructor(
     @Inject(StorefrontRepository) private readonly storefrontRepo: StorefrontRepository,
     @Inject(StorefrontCacheService) private readonly cache: StorefrontCacheService,
     @Inject(MetricsService) private readonly metrics: MetricsService,
     @Inject(VaultService) private readonly vault: VaultService,
     @Optional() @Inject(AuthService) private readonly authService?: AuthService,
+    @Optional() @Inject(IndustryRepository) private readonly industryRepo?: IndustryRepository,
   ) {}
 
   listPublicStores(ifNoneMatch?: string): CachedResponseResult<{ stores: unknown[] }> {
@@ -149,16 +153,28 @@ export class StorefrontService {
     const { previousSnapshots: _adminSnapshots, ...themeConfig } = rawThemeConfig;
 
     const activeLocale = locale || store.defaultLocale;
-    const products = bundle.products.map((p) => {
+    const compatByProduct = new Map<string, typeof bundle.compatibility>();
+    for (const c of bundle.compatibility ?? []) {
+      const arr = compatByProduct.get(c.productId) ?? [];
+      arr.push(c);
+      compatByProduct.set(c.productId, arr);
+    }
+
+    const mappedProducts = bundle.products.map((p) => {
       const tr = p.translations?.[activeLocale];
       const { costPrice: _hiddenCost, ...publicProduct } = p;
+      const compat = p.compatibility ?? compatByProduct.get(p.id);
       return {
         ...publicProduct,
+        ...(compat && compat.length > 0 ? { compatibility: compat } : {}),
         title: tr?.title || p.title,
         description: tr?.description || p.description,
         variants: p.variants.map(({ costPrice: _vc, ...pv }) => pv),
       };
     });
+    // Cap initial SSR/hydration payload at 100 items for large catalogs; full catalog uses /catalog/search
+    const products = mappedProducts.slice(0, 100);
+    const industryConfig = this.industryRepo?.resolveOrBuildStoreConfig(store);
 
     const paymentGateways = await Promise.all(
       bundle.paymentGateways.map(async ({ requiredEnvVars: _req, ...publicPg }) => {
@@ -184,6 +200,8 @@ export class StorefrontService {
     const payload = {
       store: publicStore,
       themeConfig,
+      industryConfig,
+      totalProductCount: mappedProducts.length,
       categories: bundle.categories,
       products,
       reviews: bundle.reviews,
@@ -210,6 +228,220 @@ export class StorefrontService {
       notModified: false,
       payload,
     };
+  }
+
+  searchCatalog(
+    slug: string,
+    query: {
+      q?: string;
+      categoryId?: string;
+      inStock?: string;
+      minPrice?: string;
+      maxPrice?: string;
+      sort?: string;
+      facets?: string;
+      compatMake?: string;
+      compatModel?: string;
+      compatYear?: string;
+      page?: string;
+      limit?: string;
+      locale?: string;
+      authHeader?: string;
+    },
+  ) {
+    let previewStore: ReturnType<StorefrontRepository['findAnyStoreBySlug']> | undefined;
+    if (query.authHeader && this.authService) {
+      try {
+        const user = this.authService.resolveUserFromHeader(query.authHeader);
+        if (user) {
+          const candidate = this.storefrontRepo.findAnyStoreBySlug(slug);
+          if (candidate && !candidate.published && candidate.tenantId === user.tenantId && user.storeRoles[candidate.id]) {
+            previewStore = candidate;
+          }
+        }
+      } catch {
+        // Ignore invalid auth header on public route
+      }
+    }
+
+    const store = previewStore ?? this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException(`Storefront "${slug}" not found.`);
+
+    const cacheKey = `search:${slug}:${JSON.stringify({ ...query, authHeader: undefined })}`;
+    if (!previewStore) {
+      const cached = this.cache.get<{
+        items: Array<{ id: string } & Record<string, unknown>>;
+        pagination: { page: number; limit: number; total: number; totalPages: number };
+        facetCounts: Record<string, Record<string, number>>;
+        compatibilityOptions: { makes: string[]; models: string[] };
+      }>(cacheKey);
+      if (cached) {
+        this.metrics.recordCacheHit();
+        return cached.value;
+      }
+    }
+
+    const bundle = this.storefrontRepo.getStorefrontBundle(store);
+    const industryConfig = this.industryRepo?.resolveOrBuildStoreConfig(store);
+    const activeLocale = query.locale || store.defaultLocale;
+
+    const compatByProduct = new Map<string, typeof bundle.compatibility>();
+    for (const c of bundle.compatibility ?? []) {
+      const arr = compatByProduct.get(c.productId) ?? [];
+      arr.push(c);
+      compatByProduct.set(c.productId, arr);
+    }
+
+    let parsedFacets: Record<string, string[]> = {};
+    if (query.facets) {
+      try {
+        const raw = JSON.parse(query.facets) as Record<string, string[] | string>;
+        for (const [k, v] of Object.entries(raw)) {
+          parsedFacets[k] = Array.isArray(v) ? v.map(String) : [String(v)];
+        }
+      } catch {
+        parsedFacets = {};
+      }
+    }
+
+    const q = (query.q || '').trim().toLowerCase();
+    const catId = query.categoryId && query.categoryId !== 'all' ? query.categoryId : undefined;
+    const inStock = query.inStock === 'true';
+    const minP = query.minPrice !== undefined && query.minPrice !== '' ? Number(query.minPrice) : undefined;
+    const maxP = query.maxPrice !== undefined && query.maxPrice !== '' ? Number(query.maxPrice) : undefined;
+    const cMake = (query.compatMake || '').trim().toLowerCase();
+    const cModel = (query.compatModel || '').trim().toLowerCase();
+    const cYear = query.compatYear ? Number(query.compatYear) : undefined;
+
+    const allActive = bundle.products.map((p) => {
+      const tr = p.translations?.[activeLocale];
+      const { costPrice: _hiddenCost, ...publicProduct } = p;
+      const compat = p.compatibility ?? compatByProduct.get(p.id) ?? [];
+      return {
+        ...publicProduct,
+        compatibility: compat,
+        title: tr?.title || p.title,
+        description: tr?.description || p.description,
+        variants: p.variants.map(({ costPrice: _vc, ...pv }) => pv),
+      };
+    });
+
+    // Compute dynamic facet value counts from store products before facet filtering
+    const facetCounts: Record<string, Record<string, number>> = {};
+    for (const facet of industryConfig?.searchFacets.filter((f) => f.enabled) ?? []) {
+      const counts: Record<string, number> = {};
+      for (const p of allActive) {
+        const rawVal = p.attributes?.[facet.attributeKey] ?? p.customFields?.[facet.attributeKey];
+        if (!rawVal) continue;
+        for (const token of rawVal.split(',').map((s) => s.trim()).filter(Boolean)) {
+          counts[token] = (counts[token] || 0) + 1;
+        }
+      }
+      if (Object.keys(counts).length > 0) {
+        facetCounts[facet.attributeKey] = counts;
+      }
+    }
+
+    // Collect distinct makes/models for compatibility finder dropdowns
+    const compatMakesSet = new Set<string>();
+    const compatModelsSet = new Set<string>();
+    for (const p of allActive) {
+      if (p.attributes?.make && p.attributes.make.toLowerCase() !== 'universal') compatMakesSet.add(p.attributes.make);
+      if (p.attributes?.model) compatModelsSet.add(p.attributes.model);
+      for (const c of p.compatibility ?? []) {
+        if (c.make) compatMakesSet.add(c.make);
+        if (!cMake || c.make.toLowerCase() === cMake) {
+          if (c.model) compatModelsSet.add(c.model);
+        }
+      }
+    }
+
+    const filtered = allActive.filter((p) => {
+      if (catId && p.categoryId !== catId) return false;
+      if (inStock && p.stock - p.reservedStock <= 0) return false;
+      if (minP !== undefined && Number.isFinite(minP) && p.price < minP) return false;
+      if (maxP !== undefined && Number.isFinite(maxP) && p.price > maxP) return false;
+      if (q) {
+        const attrStr = Object.values(p.attributes ?? {}).join(' ');
+        const customStr = Object.values(p.customFields ?? {}).join(' ');
+        const compatStr = (p.compatibility ?? []).map((c) => `${c.make} ${c.model} ${c.trim ?? ''}`).join(' ');
+        const hay = `${p.title} ${p.sku} ${p.barcode} ${p.description} ${p.tags.join(' ')} ${attrStr} ${customStr} ${compatStr}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (cMake || cModel || cYear) {
+        const attrMake = (p.attributes?.make || '').toLowerCase();
+        const attrModel = (p.attributes?.model || '').toLowerCase();
+        const attrYear = p.attributes?.manufacturing_year ? Number(p.attributes.manufacturing_year) : undefined;
+        const isUniversal = attrMake === 'universal';
+        const attrMatch =
+          isUniversal ||
+          ((!cMake || attrMake === cMake) &&
+            (!cModel || attrModel.includes(cModel)) &&
+            (!cYear || !attrYear || attrYear === cYear));
+        const compatRows = p.compatibility ?? [];
+        const matrixMatch = compatRows.some(
+          (c) =>
+            (!cMake || c.make.toLowerCase() === cMake || c.make.toLowerCase() === 'universal') &&
+            (!cModel || c.model.toLowerCase().includes(cModel)) &&
+            (!cYear ||
+              ((c.yearFrom === undefined || cYear >= c.yearFrom) &&
+                (c.yearTo === undefined || cYear <= c.yearTo))),
+        );
+        if (compatRows.length > 0 ? !matrixMatch && !isUniversal : !attrMatch) return false;
+      }
+      for (const [attrKey, wantedVals] of Object.entries(parsedFacets)) {
+        if (!wantedVals || wantedVals.length === 0) continue;
+        const rawVal = (p.attributes?.[attrKey] ?? p.customFields?.[attrKey] ?? '').toLowerCase();
+        if (!rawVal) return false;
+        const tokens = rawVal.split(',').map((s) => s.trim());
+        const matched = wantedVals.some((w) => tokens.includes(w.toLowerCase()) || rawVal === w.toLowerCase());
+        if (!matched) return false;
+      }
+      return true;
+    });
+
+    const sortKey = query.sort || 'featured';
+    if (sortKey === 'price-asc') filtered.sort((a, b) => a.price - b.price);
+    else if (sortKey === 'price-desc') filtered.sort((a, b) => b.price - a.price);
+    else if (sortKey === 'rating') filtered.sort((a, b) => b.rating - a.rating);
+    else if (sortKey === 'newest') filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    else if (sortKey.startsWith('attr:')) {
+      const [, attrField, dir] = sortKey.split(':');
+      const mult = dir === 'asc' ? 1 : -1;
+      filtered.sort((a, b) => {
+        const av = a.attributes?.[attrField] ?? '';
+        const bv = b.attributes?.[attrField] ?? '';
+        const an = Number(av);
+        const bn = Number(bv);
+        if (Number.isFinite(an) && Number.isFinite(bn) && av !== '' && bv !== '') {
+          return (an - bn) * mult;
+        }
+        return av.localeCompare(bv) * mult;
+      });
+    } else {
+      filtered.sort((a, b) => Number(b.featured) - Number(a.featured));
+    }
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 24));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const start = (page - 1) * limit;
+    const items = filtered.slice(start, start + limit);
+
+    const result = {
+      items,
+      pagination: { page, limit, total, totalPages },
+      facetCounts,
+      compatibilityOptions: {
+        makes: Array.from(compatMakesSet).sort(),
+        models: Array.from(compatModelsSet).sort(),
+      },
+    };
+    if (!previewStore) {
+      this.cache.set(cacheKey, store.slug, result);
+    }
+    return result;
   }
 
   quoteCheckout(slug: string, body: QuoteCheckoutDto) {
@@ -1385,6 +1617,22 @@ export class StorefrontService {
     return { subscription };
   }
 
+  private normalizePemPrivateKey(rawPem: string): string {
+    const withNewlines = rawPem.replace(/\\n/g, '\n').trim();
+    const beginMatch = withNewlines.match(/-----BEGIN ([A-Z ]+)-----/);
+    const endMatch = withNewlines.match(/-----END ([A-Z ]+)-----/);
+    if (beginMatch && endMatch && !withNewlines.includes('\n')) {
+      const label = beginMatch[1];
+      const body = withNewlines
+        .replace(`-----BEGIN ${label}-----`, '')
+        .replace(`-----END ${label}-----`, '')
+        .replace(/\s+/g, '');
+      const wrapped = body.match(/.{1,64}/g)?.join('\n') || body;
+      return `-----BEGIN ${label}-----\n${wrapped}\n-----END ${label}-----`;
+    }
+    return withNewlines;
+  }
+
   private buildAppleClientSecret(clientId: string, rawSecret: string): string {
     const trimmed = rawSecret.trim();
     // If a pre-generated JWT is supplied, pass it straight through.
@@ -1402,7 +1650,7 @@ export class StorefrontService {
       throw new Error('Apple JSON secret requires teamId, keyId, and privateKey.');
     }
     const now = Math.floor(Date.now() / 1000);
-    const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: parsed.keyId, typ: 'JWT' })).toString('base64url');
+    const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: parsed.keyId })).toString('base64url');
     const payload = Buffer.from(
       JSON.stringify({
         iss: parsed.teamId,
@@ -1415,11 +1663,95 @@ export class StorefrontService {
     const signingInput = `${header}.${payload}`;
     const signature = crypto
       .sign('sha256', Buffer.from(signingInput), {
-        key: parsed.privateKey.replace(/\\n/g, '\n'),
+        key: this.normalizePemPrivateKey(parsed.privateKey),
         dsaEncoding: 'ieee-p1363',
       })
       .toString('base64url');
     return `${signingInput}.${signature}`;
+  }
+
+  private async readJsonSafe<T>(res: Response, context: string): Promise<T> {
+    const raw = await res.text();
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      throw new Error(`${context} returned invalid JSON (HTTP ${res.status}).`);
+    }
+  }
+
+  private async getAppleJwks(forceRefresh: boolean, signal: AbortSignal): Promise<Array<JsonWebKey & { kid?: string; alg?: string }>> {
+    if (!forceRefresh && this.appleJwksCache && this.appleJwksCache.expiresAt > Date.now()) {
+      return this.appleJwksCache.keys;
+    }
+    const res = await fetch('https://appleid.apple.com/auth/keys', { signal });
+    if (!res.ok) throw new Error('Unable to fetch Apple public keys (JWKS).');
+    const body = await this.readJsonSafe<{ keys?: Array<JsonWebKey & { kid?: string; alg?: string }> }>(res, 'Apple JWKS');
+    if (!Array.isArray(body.keys) || body.keys.length === 0) {
+      throw new Error('Apple JWKS response did not contain any keys.');
+    }
+    this.appleJwksCache = { keys: body.keys, expiresAt: Date.now() + 60 * 60 * 1000 };
+    return body.keys;
+  }
+
+  private async verifyAppleIdToken(
+    idToken: string,
+    clientId: string,
+    expectedNonce: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{ sub: string; email?: string; nonce?: string }> {
+    const parts = idToken.split('.');
+    if (parts.length !== 3) throw new Error('Malformed Apple ID token.');
+    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf-8')) as { kid?: string; alg?: string };
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8')) as {
+      iss?: string;
+      aud?: string;
+      exp?: number;
+      sub?: string;
+      email?: string;
+      email_verified?: boolean | string;
+      nonce?: string;
+    };
+
+    if (!header.kid || header.alg !== 'RS256') {
+      throw new Error('Unsupported Apple ID token header.');
+    }
+    let keys = await this.getAppleJwks(false, signal);
+    let jwk = keys.find((k) => k.kid === header.kid);
+    if (!jwk) {
+      keys = await this.getAppleJwks(true, signal);
+      jwk = keys.find((k) => k.kid === header.kid);
+    }
+    if (!jwk) throw new Error('Matching Apple JWKS signing key not found.');
+
+    const publicKey = crypto.createPublicKey({ key: jwk as crypto.JsonWebKeyInput['key'], format: 'jwk' });
+    const verified = crypto.verify(
+      'RSA-SHA256',
+      Buffer.from(`${parts[0]}.${parts[1]}`),
+      publicKey,
+      Buffer.from(parts[2], 'base64url'),
+    );
+    if (!verified) throw new Error('Apple ID token signature verification failed.');
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.iss !== 'https://appleid.apple.com') {
+      throw new Error('Apple ID token issuer mismatch.');
+    }
+    if (payload.aud !== clientId) {
+      throw new Error('Apple ID token audience mismatch.');
+    }
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 60) {
+      throw new Error('Apple ID token expired.');
+    }
+    if (!payload.sub) {
+      throw new Error('Apple ID token missing subject.');
+    }
+    if (expectedNonce && payload.nonce !== expectedNonce) {
+      throw new Error('Apple ID token nonce mismatch.');
+    }
+    if (payload.email && (payload.email_verified === false || payload.email_verified === 'false')) {
+      throw new Error('Apple account email is not verified.');
+    }
+    return { sub: payload.sub, email: payload.email, nonce: payload.nonce };
   }
 
   private resolveOAuthCredentials(store: Store, provider: SocialLoginProviderId): { clientId: string; clientSecret: string } {
@@ -1442,6 +1774,8 @@ export class StorefrontService {
     slug: string;
     provider: SocialLoginProviderId;
     codeVerifier: string;
+    nonce?: string;
+    redirectOrigin?: string;
     exp: number;
   }): string {
     const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -1454,6 +1788,8 @@ export class StorefrontService {
     slug: string;
     provider: SocialLoginProviderId;
     codeVerifier: string;
+    nonce?: string;
+    redirectOrigin?: string;
     exp: number;
   } {
     const parts = (state || '').split('.');
@@ -1470,6 +1806,8 @@ export class StorefrontService {
       slug: string;
       provider: SocialLoginProviderId;
       codeVerifier: string;
+      nonce?: string;
+      redirectOrigin?: string;
       exp: number;
     };
     if (parsed.exp < Date.now()) throw new UnauthorizedException('OAuth login session expired.');
@@ -1487,18 +1825,21 @@ export class StorefrontService {
       return `${baseOrigin}/s/${encodeURIComponent(slug)}/account?authError=${encodeURIComponent(`${provider} login is disabled for this store.`)}`;
     }
 
-    const { clientId } = this.resolveOAuthCredentials(store, provider);
-    if (!clientId) {
+    const { clientId, clientSecret } = this.resolveOAuthCredentials(store, provider);
+    if (!clientId || (provider !== 'x' && !clientSecret)) {
       return `${baseOrigin}/s/${encodeURIComponent(slug)}/account?authError=${encodeURIComponent(`${provider} OAuth credentials are not configured yet for this store.`)}`;
     }
 
     const codeVerifier = crypto.randomBytes(32).toString('base64url');
     const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+    const nonce = provider === 'apple' ? crypto.randomBytes(16).toString('base64url') : undefined;
     const state = this.signOAuthState({
       storeId: store.id,
       slug: store.slug,
       provider,
       codeVerifier,
+      nonce,
+      redirectOrigin: baseOrigin,
       exp: Date.now() + 10 * 60 * 1000,
     });
     const redirectUri = `${baseOrigin}/api/v1/storefront/${encodeURIComponent(store.slug)}/auth/${provider}/callback`;
@@ -1515,7 +1856,7 @@ export class StorefrontService {
       return u.toString();
     }
     if (provider === 'facebook') {
-      const u = new URL('https://www.facebook.com/v20.0/dialog/oauth');
+      const u = new URL('https://www.facebook.com/v22.0/dialog/oauth');
       u.searchParams.set('client_id', clientId);
       u.searchParams.set('redirect_uri', redirectUri);
       u.searchParams.set('response_type', 'code');
@@ -1543,7 +1884,7 @@ export class StorefrontService {
       u.searchParams.set('code_challenge_method', 'S256');
       return u.toString();
     }
-    // Apple Sign-In
+    // Sign in with Apple (REST API)
     const u = new URL('https://appleid.apple.com/auth/authorize');
     u.searchParams.set('client_id', clientId);
     u.searchParams.set('redirect_uri', redirectUri);
@@ -1551,24 +1892,31 @@ export class StorefrontService {
     u.searchParams.set('response_mode', 'form_post');
     u.searchParams.set('scope', 'name email');
     u.searchParams.set('state', state);
+    if (nonce) u.searchParams.set('nonce', nonce);
     return u.toString();
   }
 
   async handleSocialAuthCallback(
     slug: string,
     providerRaw: string,
-    params: { code?: string; state?: string; error?: string; user?: string },
+    params: { code?: string; state?: string; error?: string; error_description?: string; user?: string },
     baseOrigin: string,
   ): Promise<string> {
     const provider = providerRaw as SocialLoginProviderId;
     const errorRedirect = (msg: string) =>
       `${baseOrigin}/s/${encodeURIComponent(slug)}/account?authError=${encodeURIComponent(msg)}`;
 
-    if (params.error) return errorRedirect(`Social sign-in cancelled: ${params.error}`);
-    if (!params.code || !params.state) return errorRedirect('Missing authorization code or state.');
+    if (params.error) {
+      return errorRedirect(`Social sign-in cancelled: ${params.error_description || params.error}`);
+    }
+    const cleanCode = (params.code || '').replace(/#_$/, '').trim();
+    if (!cleanCode || !params.state) return errorRedirect('Missing authorization code or state.');
 
     const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
     if (!store) return errorRedirect('Storefront not found.');
+    if (!store.socialLogins?.[provider]?.enabled) {
+      return errorRedirect(`${provider} login is disabled for this store.`);
+    }
 
     let verifiedState: ReturnType<StorefrontService['verifyOAuthState']>;
     try {
@@ -1579,13 +1927,16 @@ export class StorefrontService {
     if (verifiedState.storeId !== store.id || verifiedState.provider !== provider) {
       return errorRedirect('OAuth state does not match this store.');
     }
+    const resolvedOrigin = verifiedState.redirectOrigin || baseOrigin;
+    const safeErrorRedirect = (msg: string) =>
+      `${resolvedOrigin}/s/${encodeURIComponent(slug)}/account?authError=${encodeURIComponent(msg)}`;
 
     const { clientId, clientSecret } = this.resolveOAuthCredentials(store, provider);
     if (!clientId || (provider !== 'x' && !clientSecret)) {
-      return errorRedirect(`${provider} OAuth credentials are not configured.`);
+      return safeErrorRedirect(`${provider} OAuth credentials are not configured.`);
     }
 
-    const redirectUri = `${baseOrigin}/api/v1/storefront/${encodeURIComponent(store.slug)}/auth/${provider}/callback`;
+    const redirectUri = `${resolvedOrigin}/api/v1/storefront/${encodeURIComponent(store.slug)}/auth/${provider}/callback`;
     let email = '';
     let name = '';
     let providerUserId = '';
@@ -1598,7 +1949,7 @@ export class StorefrontService {
           signal: timeoutSignal,
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
-            code: params.code,
+            code: cleanCode,
             client_id: clientId,
             client_secret: clientSecret,
             redirect_uri: redirectUri,
@@ -1606,35 +1957,53 @@ export class StorefrontService {
             code_verifier: verifiedState.codeVerifier,
           }),
         });
-        const tok = (await tokenRes.json()) as { access_token?: string; error?: string; error_description?: string };
+        const tok = await this.readJsonSafe<{ access_token?: string; error?: string; error_description?: string }>(
+          tokenRes,
+          'Google token exchange',
+        );
         if (!tokenRes.ok || !tok.access_token) {
           throw new Error(tok.error_description || tok.error || 'Google token exchange failed.');
         }
-        const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        const profileRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
           signal: timeoutSignal,
           headers: { Authorization: `Bearer ${tok.access_token}` },
         });
-        const prof = (await profileRes.json()) as { id?: string; email?: string; name?: string };
+        const prof = await this.readJsonSafe<{
+          sub?: string;
+          id?: string;
+          email?: string;
+          email_verified?: boolean;
+          name?: string;
+        }>(profileRes, 'Google userinfo lookup');
         if (!profileRes.ok || !prof.email) throw new Error('Google profile lookup failed.');
+        if (prof.email_verified !== true) {
+          throw new Error('Google account email is not verified.');
+        }
         email = prof.email.toLowerCase();
         name = prof.name || email.split('@')[0] || 'Google Shopper';
-        providerUserId = prof.id || '';
+        providerUserId = prof.sub || prof.id || '';
       } else if (provider === 'facebook') {
-        const tokenUrl = new URL('https://graph.facebook.com/v20.0/oauth/access_token');
+        const tokenUrl = new URL('https://graph.facebook.com/v22.0/oauth/access_token');
         tokenUrl.searchParams.set('client_id', clientId);
         tokenUrl.searchParams.set('client_secret', clientSecret);
         tokenUrl.searchParams.set('redirect_uri', redirectUri);
-        tokenUrl.searchParams.set('code', params.code);
+        tokenUrl.searchParams.set('code', cleanCode);
         const tokRes = await fetch(tokenUrl, { signal: timeoutSignal });
-        const tok = (await tokRes.json()) as { access_token?: string; error?: { message?: string } };
+        const tok = await this.readJsonSafe<{ access_token?: string; error?: { message?: string } }>(
+          tokRes,
+          'Facebook token exchange',
+        );
         if (!tokRes.ok || !tok.access_token) {
           throw new Error(tok.error?.message || 'Facebook token exchange failed.');
         }
-        const profRes = await fetch('https://graph.facebook.com/v20.0/me?fields=id,name,email', {
+        const profRes = await fetch('https://graph.facebook.com/v22.0/me?fields=id,name,email', {
           signal: timeoutSignal,
           headers: { Authorization: `Bearer ${tok.access_token}` },
         });
-        const prof = (await profRes.json()) as { id?: string; email?: string; name?: string };
+        const prof = await this.readJsonSafe<{ id?: string; email?: string; name?: string }>(
+          profRes,
+          'Facebook profile lookup',
+        );
         if (!profRes.ok || !prof.id) throw new Error('Facebook profile lookup failed.');
         providerUserId = prof.id;
         email = (prof.email || `fb_${providerUserId}@social.${store.slug}.local`).toLowerCase();
@@ -1649,19 +2018,30 @@ export class StorefrontService {
             client_secret: clientSecret,
             grant_type: 'authorization_code',
             redirect_uri: redirectUri,
-            code: params.code,
+            code: cleanCode,
           }),
         });
-        const tok = (await tokRes.json()) as { access_token?: string; user_id?: string | number; error_message?: string };
-        if (!tokRes.ok || !tok.access_token) {
+        const tok = await this.readJsonSafe<{
+          access_token?: string;
+          user_id?: string | number;
+          data?: Array<{ access_token?: string; user_id?: string | number }>;
+          error_message?: string;
+        }>(tokRes, 'Instagram token exchange');
+        const igAccessToken = tok.access_token || tok.data?.[0]?.access_token;
+        const igUserId = tok.user_id ?? tok.data?.[0]?.user_id;
+        if (!tokRes.ok || !igAccessToken) {
           throw new Error(tok.error_message || 'Instagram token exchange failed.');
         }
-        const profRes = await fetch('https://graph.instagram.com/v21.0/me?fields=user_id,username,name', {
-          signal: timeoutSignal,
-          headers: { Authorization: `Bearer ${tok.access_token}` },
-        });
-        const prof = (await profRes.json()) as { id?: string; user_id?: string; username?: string; name?: string };
-        providerUserId = String(prof.user_id || prof.id || tok.user_id || '');
+        const profUrl = new URL('https://graph.instagram.com/v21.0/me');
+        profUrl.searchParams.set('fields', 'id,user_id,username,name');
+        profUrl.searchParams.set('access_token', igAccessToken);
+        const profRes = await fetch(profUrl, { signal: timeoutSignal });
+        const prof = await this.readJsonSafe<{ id?: string; user_id?: string; username?: string; name?: string }>(
+          profRes,
+          'Instagram profile lookup',
+        );
+        if (!profRes.ok) throw new Error('Instagram profile lookup failed.');
+        providerUserId = String(prof.user_id || prof.id || igUserId || '');
         if (!providerUserId) throw new Error('Instagram profile lookup failed.');
         name = prof.name || prof.username || 'Instagram Shopper';
         email = `ig_${providerUserId}@social.${store.slug}.local`;
@@ -1670,15 +2050,16 @@ export class StorefrontService {
           'Content-Type': 'application/x-www-form-urlencoded',
         };
         const xBody = new URLSearchParams({
-          code: params.code,
+          code: cleanCode,
           grant_type: 'authorization_code',
           redirect_uri: redirectUri,
           code_verifier: verifiedState.codeVerifier,
+          client_id: clientId,
         });
         if (clientSecret) {
-          xHeaders.Authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
-        } else {
-          xBody.set('client_id', clientId);
+          xHeaders.Authorization = `Basic ${Buffer.from(
+            `${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`,
+          ).toString('base64')}`;
         }
         const tokRes = await fetch('https://api.x.com/2/oauth2/token', {
           method: 'POST',
@@ -1686,15 +2067,22 @@ export class StorefrontService {
           headers: xHeaders,
           body: xBody,
         });
-        const tok = (await tokRes.json()) as { access_token?: string; error_description?: string; error?: string };
+        const tok = await this.readJsonSafe<{ access_token?: string; error_description?: string; error?: string }>(
+          tokRes,
+          'X token exchange',
+        );
         if (!tokRes.ok || !tok.access_token) {
           throw new Error(tok.error_description || tok.error || 'X token exchange failed.');
         }
-        const profRes = await fetch('https://api.x.com/2/users/me', {
+        const profRes = await fetch('https://api.x.com/2/users/me?user.fields=id,name,username', {
           signal: timeoutSignal,
           headers: { Authorization: `Bearer ${tok.access_token}` },
         });
-        const prof = (await profRes.json()) as { data?: { id?: string; name?: string; username?: string } };
+        const prof = await this.readJsonSafe<{ data?: { id?: string; name?: string; username?: string } }>(
+          profRes,
+          'X profile lookup',
+        );
+        if (!profRes.ok) throw new Error('X profile lookup failed.');
         providerUserId = prof.data?.id || '';
         if (!providerUserId) throw new Error('X profile lookup failed.');
         name = prof.data?.name || prof.data?.username || 'X Shopper';
@@ -1708,25 +2096,21 @@ export class StorefrontService {
           body: new URLSearchParams({
             client_id: clientId,
             client_secret: appleClientSecret,
-            code: params.code,
+            code: cleanCode,
             grant_type: 'authorization_code',
             redirect_uri: redirectUri,
           }),
         });
-        const tok = (await tokRes.json()) as { id_token?: string; error?: string };
+        const tok = await this.readJsonSafe<{ id_token?: string; error?: string; error_description?: string }>(
+          tokRes,
+          'Apple token exchange',
+        );
         if (!tokRes.ok || !tok.id_token) {
-          throw new Error(tok.error || 'Apple token exchange failed.');
+          throw new Error(tok.error_description || tok.error || 'Apple token exchange failed.');
         }
-        const idPayload = JSON.parse(Buffer.from(tok.id_token.split('.')[1] || '', 'base64url').toString('utf-8')) as {
-          sub?: string;
-          email?: string;
-          aud?: string;
-        };
-        if (!idPayload.sub || (idPayload.aud && idPayload.aud !== clientId)) {
-          throw new Error('Apple ID token validation failed.');
-        }
-        providerUserId = idPayload.sub;
-        email = (idPayload.email || `apple_${providerUserId}@social.${store.slug}.local`).toLowerCase();
+        const verifiedClaims = await this.verifyAppleIdToken(tok.id_token, clientId, verifiedState.nonce, timeoutSignal);
+        providerUserId = verifiedClaims.sub;
+        email = (verifiedClaims.email || `apple_${providerUserId}@social.${store.slug}.local`).toLowerCase();
         if (params.user) {
           try {
             const uObj = JSON.parse(params.user) as { name?: { firstName?: string; lastName?: string } };
@@ -1739,10 +2123,10 @@ export class StorefrontService {
         if (!name) name = email.split('@')[0] || 'Apple Shopper';
       }
     } catch (err) {
-      return errorRedirect((err as Error).message || 'Social authentication failed.');
+      return safeErrorRedirect((err as Error).message || 'Social authentication failed.');
     }
 
-    if (!email) return errorRedirect('Social provider did not return an account identifier.');
+    if (!email) return safeErrorRedirect('Social provider did not return an account identifier.');
 
     const customer = await this.storefrontRepo.runTransaction((draft) => {
       const existing = draft.customers.find(
@@ -1754,6 +2138,9 @@ export class StorefrontService {
       if (existing) {
         existing.authProvider = provider;
         if (providerUserId) existing.providerUserId = providerUserId;
+        if (name && (!existing.name || existing.name.startsWith('apple_') || existing.name.includes('@'))) {
+          existing.name = name;
+        }
         return existing;
       }
       const next = {
@@ -1780,6 +2167,6 @@ export class StorefrontService {
     });
 
     const token = this.signShopperToken(customer.id, store.id, customer.email);
-    return `${baseOrigin}/s/${encodeURIComponent(store.slug)}/account?shopperToken=${encodeURIComponent(token)}`;
+    return `${resolvedOrigin}/s/${encodeURIComponent(store.slug)}/account#shopperToken=${encodeURIComponent(token)}`;
   }
 }

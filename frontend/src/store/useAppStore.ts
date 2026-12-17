@@ -27,6 +27,7 @@ export type AdminSection =
   | 'markets'
   | 'connectors'
   | 'integrations'
+  | 'industry'
   | 'settings';
 
 export interface SessionUser {

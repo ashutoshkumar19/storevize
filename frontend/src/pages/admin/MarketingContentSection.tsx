@@ -28,7 +28,7 @@ export function MarketingContentSection({ store }: { store: Store }) {
 
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [pageTitle, setPageTitle] = useState('');
-  const [pageKind, setPageKind] = useState<'page' | 'blog'>('blog');
+  const [pageKind, setPageKind] = useState<CmsPage['kind']>('blog');
   const [pageContent, setPageContent] = useState('');
 
   const load = async () => {

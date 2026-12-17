@@ -1,6 +1,11 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import crypto from 'node:crypto';
 import { APP_IDENTITY, CURRENCY_DEFAULTS, ID_PREFIXES, RBAC_ROLES } from '../../../../shared/constants';
+import {
+  buildStoreIndustryConfigFromBlueprint,
+  createCustomIndustryBlueprint,
+  getIndustryBlueprint,
+} from '../../../../shared/industry-blueprints';
 import type { MerchantUser, Store, StoreRole, ThemeId } from '../../../../shared/types';
 import { makeId, parseDto, slugify } from '../../common/validation.util';
 import { AUTH_CONFIG, COMMERCE_DEFAULTS, createDefaultPaymentGateways } from '../../config/backend.config';
@@ -437,13 +442,37 @@ export class AuthService {
     const storeId = makeId(ID_PREFIXES.STORE);
     const now = new Date().toISOString();
 
-    const store = await this.authRepo.runTransaction((draft) => {
+    const result = await this.authRepo.runTransaction((draft) => {
+      draft.industryBlueprints = draft.industryBlueprints ?? [];
+      draft.storeIndustryConfigs = draft.storeIndustryConfigs ?? [];
+      const tenantCustomBps = draft.industryBlueprints.filter((b) => !b.tenantId || b.tenantId === user.tenantId);
+
+      let blueprint = getIndustryBlueprint(data.industryId, tenantCustomBps);
+      let storeTypeMode: 'preset' | 'custom' = blueprint.isSystem ? 'preset' : 'custom';
+
+      if (data.customIndustryDefinition) {
+        const customBp = createCustomIndustryBlueprint({
+          id: makeId(ID_PREFIXES.INDUSTRY_BLUEPRINT),
+          tenantId: user.tenantId,
+          name: data.customIndustryDefinition.name,
+          tagline: data.customIndustryDefinition.tagline,
+          baseBlueprintId: data.customIndustryDefinition.baseBlueprintId,
+        });
+        draft.industryBlueprints.unshift(customBp);
+        blueprint = customBp;
+        storeTypeMode = 'custom';
+      }
+
+      const resolvedThemeId = (data.activeThemeId ||
+        blueprint.storefrontProfile.recommendedThemeIds[0] ||
+        CURRENCY_DEFAULTS.DEFAULT_THEME_ID) as ThemeId;
+
       const nextStore: Store = {
         id: storeId,
         tenantId: user.tenantId,
         name: data.name,
         slug: data.slug,
-        tagline: data.tagline || 'Independent Storefront',
+        tagline: data.tagline || blueprint.tagline || 'Independent Storefront',
         logoText: data.name,
         email: user.email,
         phone: '',
@@ -455,7 +484,9 @@ export class AuthService {
         supportedLocales: [...CURRENCY_DEFAULTS.DEFAULT_LOCALES, 'es-ES'],
         timezone: data.timezone,
         customDomain: '',
-        activeThemeId: data.activeThemeId as ThemeId,
+        activeThemeId: resolvedThemeId,
+        industryId: blueprint.id,
+        storeTypeMode,
         published: true,
         seoTitle: data.name,
         seoDescription: data.tagline || `Shop ${data.name}`,
@@ -466,9 +497,53 @@ export class AuthService {
         createdAt: now,
       };
       draft.stores.push(nextStore);
+
+      const storeIndustryConfig = buildStoreIndustryConfigFromBlueprint(
+        makeId(ID_PREFIXES.STORE_CONFIG),
+        storeId,
+        user.tenantId,
+        blueprint,
+      );
+      draft.storeIndustryConfigs.push(storeIndustryConfig);
+
       const initialTheme = buildThemePreset(storeId, user.tenantId, nextStore.activeThemeId, nextStore.name);
       initialTheme.uiLibrary = data.uiLibrary;
+      if (blueprint.storefrontProfile.recommendedHeroLayout) {
+        initialTheme.heroLayoutOverride = blueprint.storefrontProfile.recommendedHeroLayout;
+      }
+      if (blueprint.storefrontProfile.recommendedCardVariant) {
+        initialTheme.cardVariantOverride = blueprint.storefrontProfile.recommendedCardVariant;
+      }
       draft.themeConfigs.push(initialTheme);
+
+      if (data.seedCategories !== false && blueprint.defaultCategories.length > 0) {
+        blueprint.defaultCategories.forEach((catDef, idx) => {
+          const parentId = makeId(ID_PREFIXES.CATEGORY, 6);
+          draft.categories.push({
+            id: parentId,
+            storeId,
+            tenantId: user.tenantId,
+            name: catDef.name,
+            slug: `${catDef.slug}-${idx + 1}`,
+            parentId: null,
+            description: catDef.description,
+            sortOrder: idx + 1,
+          });
+          (catDef.children ?? []).forEach((child, cIdx) => {
+            draft.categories.push({
+              id: makeId(ID_PREFIXES.CATEGORY, 6),
+              storeId,
+              tenantId: user.tenantId,
+              name: child.name,
+              slug: `${child.slug}-${idx + 1}-${cIdx + 1}`,
+              parentId,
+              description: child.description,
+              sortOrder: cIdx + 1,
+            });
+          });
+        });
+      }
+
       draft.warehouses.push({
         id: makeId(ID_PREFIXES.WAREHOUSE, 6),
         storeId,
@@ -507,13 +582,13 @@ export class AuthService {
         storeId,
         actor: user.email,
         action: 'store.created',
-        resource: nextStore.slug,
+        resource: `${nextStore.slug} [${blueprint.id}]`,
         at: now,
       });
-      return nextStore;
+      return { store: nextStore, industryConfig: storeIndustryConfig };
     });
 
-    return { store };
+    return result;
   }
 
   async updateStore(user: MerchantUser, storeId: string, body: unknown) {
@@ -526,12 +601,16 @@ export class AuthService {
         if (v !== undefined) {
           if (k === 'socialLogins' && v && typeof v === 'object') {
             const merged = { ...(store.socialLogins ?? {}) };
-            for (const [pid, cfg] of Object.entries(v as Record<string, { enabled: boolean; clientId?: string; clientSecret?: string }>)) {
-              const prev = merged[pid as keyof typeof merged];
-              merged[pid as keyof typeof merged] = {
+            for (const [pid, cfg] of Object.entries(
+              v as Record<string, { enabled: boolean; clientId?: string; clientSecret?: string } | undefined>,
+            )) {
+              if (!cfg) continue;
+              const key = pid as keyof typeof merged;
+              const prev = merged[key];
+              merged[key] = {
                 enabled: Boolean(cfg.enabled),
-                clientId: cfg.clientId !== undefined ? cfg.clientId : prev?.clientId,
-                clientSecret: cfg.clientSecret ? cfg.clientSecret : prev?.clientSecret,
+                clientId: cfg.clientId !== undefined ? cfg.clientId.trim() : prev?.clientId,
+                clientSecret: cfg.clientSecret !== undefined ? cfg.clientSecret.trim() : prev?.clientSecret,
               };
             }
             store.socialLogins = merged;

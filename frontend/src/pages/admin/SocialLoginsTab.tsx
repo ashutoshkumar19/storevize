@@ -22,7 +22,7 @@ const SOCIAL_PROVIDER_DOCS: ProviderDoc[] = [
     envHint: 'GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET',
     docsUrl: 'https://console.cloud.google.com/apis/credentials',
     portalLabel: 'Google Cloud Console',
-    scopes: 'openid email profile (PKCE S256)',
+    scopes: 'openid email profile (OIDC + PKCE S256)',
     setupNote: 'Create an OAuth 2.0 Client ID (Web application) and add the Callback URL below under Authorized redirect URIs.',
     secretPlaceholder: 'Google Client Secret (optional if set in env)',
   },
@@ -32,7 +32,7 @@ const SOCIAL_PROVIDER_DOCS: ProviderDoc[] = [
     envHint: 'FACEBOOK_APP_ID / FACEBOOK_APP_SECRET',
     docsUrl: 'https://developers.facebook.com/apps/',
     portalLabel: 'Meta for Developers',
-    scopes: 'email, public_profile (Graph v20.0)',
+    scopes: 'email, public_profile (Graph v22.0)',
     setupNote: 'Add the Facebook Login product to your Meta App and paste the Callback URL into Valid OAuth Redirect URIs.',
     secretPlaceholder: 'Facebook App Secret (optional if set in env)',
   },
@@ -150,9 +150,19 @@ export function SocialLoginsTab({
   const handleSave = async () => {
     setSaving(true);
     try {
+      const sanitizedSocialLogins: Partial<Record<SocialLoginProviderId, SocialLoginProviderConfig>> = {};
+      for (const p of SOCIAL_PROVIDER_DOCS) {
+        const entry = socialLogins[p.id];
+        if (!entry) continue;
+        sanitizedSocialLogins[p.id] = {
+          enabled: Boolean(entry.enabled),
+          clientId: (entry.clientId ?? '').trim(),
+          clientSecret: (entry.clientSecret ?? '').trim(),
+        };
+      }
       const res = await apiRequest<{ store: Store }>(`/auth/stores/${store.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ socialLogins }),
+        body: JSON.stringify({ socialLogins: sanitizedSocialLogins }),
       });
       setStores(stores.map((s) => (s.id === res.store.id ? res.store : s)));
       onStoreUpdated?.(res.store);

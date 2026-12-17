@@ -16,6 +16,7 @@ export class OperationsRepository {
       suppliers: this.baseRepo.findAll('suppliers', (s) => s.storeId === storeId && s.tenantId === tenantId),
       purchaseOrders: this.baseRepo.findAll('purchaseOrders', (po) => po.storeId === storeId && po.tenantId === tenantId),
       products: this.baseRepo.findAll('products', (p) => p.storeId === storeId && p.tenantId === tenantId),
+      inventoryUnits: this.baseRepo.findAll('inventoryUnits', (iu) => iu.storeId === storeId && iu.tenantId === tenantId),
     };
   }
 

@@ -17,6 +17,7 @@ import {
   Settings,
   Shield,
   ShoppingCart,
+  Sparkles,
   Sun,
   Tag,
   Truck,
@@ -67,6 +68,9 @@ const IntegrationsAutomationSection = lazy(() =>
 const SettingsSection = lazy(() =>
   import('./IntegrationsSettingsSection').then((m) => ({ default: m.SettingsSection })),
 );
+const IndustryConfigSection = lazy(() =>
+  import('./IndustryConfigSection').then((m) => ({ default: m.IndustryConfigSection })),
+);
 
 interface NavGroup {
   heading: string;
@@ -99,6 +103,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: 'Configuration',
     items: [
+      { id: 'industry', label: 'Industry & Attributes', icon: Sparkles },
       { id: 'integrations', label: 'Payment, API & Flows', icon: Webhook },
       { id: 'markets', label: 'Markets & Localization', icon: Globe },
       { id: 'settings', label: 'Settings & Team', icon: Settings },
@@ -475,6 +480,7 @@ export function AdminLayout({ section }: { section: AdminSection }) {
             {section === 'domains' && <DomainsSection store={activeStore} onStoreUpdated={handleStoreUpdated} />}
             {section === 'markets' && <MarketsSection store={activeStore} onStoreUpdated={handleStoreUpdated} />}
             {section === 'connectors' && <ConnectorsHubSection store={activeStore} />}
+            {section === 'industry' && <IndustryConfigSection store={activeStore} onStoreUpdated={handleStoreUpdated} />}
             {section === 'integrations' && <IntegrationsAutomationSection store={activeStore} />}
             {section === 'settings' && <SettingsSection store={activeStore} onStoreUpdated={handleStoreUpdated} />}
           </Suspense>

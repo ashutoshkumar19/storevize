@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { DatabaseState, Order, Product, ReturnRma, Warehouse } from '../../../../shared/types';
+import type { Customer, DatabaseState, Order, PosHeldCart, PosServiceOrder, Product, ReturnRma, TaxRule, Warehouse } from '../../../../shared/types';
 import { BaseRepository } from '../../core/repositories/base.repository';
 
 @Injectable()
@@ -16,6 +16,22 @@ export class CommerceRepository {
 
   findPosSessionsByStore(storeId: string) {
     return this.baseRepo.findAll('posSessions', (s) => s.storeId === storeId);
+  }
+
+  findPosHeldCartsByStore(storeId: string): PosHeldCart[] {
+    return this.baseRepo.findAll('posHeldCarts', (c) => c.storeId === storeId);
+  }
+
+  findPosServiceOrdersByStore(storeId: string): PosServiceOrder[] {
+    return this.baseRepo.findAll('posServiceOrders', (s) => s.storeId === storeId);
+  }
+
+  findCustomersByStore(storeId: string, tenantId: string): Customer[] {
+    return this.baseRepo.findAll('customers', (c) => c.storeId === storeId && c.tenantId === tenantId);
+  }
+
+  findTaxRulesByStore(storeId: string, tenantId: string): TaxRule[] {
+    return this.baseRepo.findAll('taxRules', (t) => t.storeId === storeId && t.tenantId === tenantId && t.active);
   }
 
   findWarehousesByStore(storeId: string): Warehouse[] {

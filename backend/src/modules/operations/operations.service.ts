@@ -8,8 +8,10 @@ import type {
   AdjustStockDto,
   CreateCustomerDto,
   CreatePurchaseOrderDto,
+  RegisterInventoryUnitDto,
   ReplyTicketDto,
   UpdateCustomerDto,
+  UpdateInventoryUnitDto,
   UpdateSubscriptionDto,
 } from '../../dto/operations.dto';
 import { AuthService } from '../auth/auth.service';
@@ -71,6 +73,14 @@ export class OperationsService {
       if (nextStock < 0) throw new BadRequestException('Stock cannot fall below zero.');
       prod.stock = nextStock;
 
+      if (body.variantId && Array.isArray(prod.variants)) {
+        const variant = prod.variants.find((v) => v.id === body.variantId);
+        if (!variant) throw new BadRequestException('Product variant not found.');
+        const nextVarStock = variant.stock + delta;
+        if (nextVarStock < 0) throw new BadRequestException('Variant stock cannot fall below zero.');
+        variant.stock = nextVarStock;
+      }
+
       let ws = draft.warehouseStocks.find((w) => w.warehouseId === body.warehouseId && w.productId === prod.id);
       if (!ws) {
         ws = { warehouseId: body.warehouseId, productId: prod.id, onHand: nextStock, reserved: 0, incoming: 0, reorderPoint: prod.lowStockThreshold };
@@ -87,7 +97,7 @@ export class OperationsService {
         warehouseId: body.warehouseId,
         delta,
         reason: body.reason || 'adjustment',
-        referenceId: 'manual',
+        referenceId: body.variantId ? `variant:${body.variantId}` : 'manual',
         actor: user.name,
         createdAt: now,
       });
@@ -95,6 +105,54 @@ export class OperationsService {
     });
 
     return { product: result };
+  }
+
+  async registerInventoryUnit(user: MerchantUser, storeId: string, body: RegisterInventoryUnitDto) {
+    this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.STORE_MANAGERS);
+    if (!body.productId || !body.warehouseId || !body.serialOrVin?.trim()) {
+      throw new BadRequestException('Product, warehouse, and serial/VIN/batch identifier are required.');
+    }
+    const unit = await this.opsRepo.runTransaction((draft) => {
+      const prod = draft.products.find((p) => p.id === body.productId && p.storeId === storeId && p.tenantId === user.tenantId);
+      if (!prod) throw new BadRequestException('Product not found.');
+      const wh = draft.warehouses.find((w) => w.id === body.warehouseId && w.storeId === storeId && w.tenantId === user.tenantId);
+      if (!wh) throw new BadRequestException('Warehouse not found.');
+      draft.inventoryUnits = draft.inventoryUnits ?? [];
+      const dup = draft.inventoryUnits.find(
+        (u) => u.storeId === storeId && u.serialOrVin.toLowerCase() === body.serialOrVin.trim().toLowerCase(),
+      );
+      if (dup) throw new BadRequestException(`Serial/VIN "${body.serialOrVin}" is already registered.`);
+      const record = {
+        id: makeId(ID_PREFIXES.INVENTORY_UNIT),
+        storeId,
+        tenantId: user.tenantId,
+        productId: prod.id,
+        variantId: body.variantId,
+        warehouseId: wh.id,
+        serialOrVin: body.serialOrVin.trim(),
+        batchOrIsbn: body.batchOrIsbn?.trim(),
+        status: 'available' as const,
+        expiryOrWarrantyEnd: body.expiryOrWarrantyEnd?.trim(),
+        metadata: body.metadata ?? {},
+        createdAt: new Date().toISOString(),
+      };
+      draft.inventoryUnits.unshift(record);
+      return record;
+    });
+    return { unit };
+  }
+
+  async updateInventoryUnit(user: MerchantUser, storeId: string, unitId: string, body: UpdateInventoryUnitDto) {
+    this.auth.assertStoreAccess(user, storeId, RBAC_ROLES.STORE_MANAGERS);
+    const unit = await this.opsRepo.runTransaction((draft) => {
+      draft.inventoryUnits = draft.inventoryUnits ?? [];
+      const found = draft.inventoryUnits.find((u) => u.id === unitId && u.storeId === storeId && u.tenantId === user.tenantId);
+      if (!found) throw new BadRequestException('Inventory unit not found.');
+      found.status = body.status;
+      if (body.warehouseId) found.warehouseId = body.warehouseId;
+      return found;
+    });
+    return { unit };
   }
 
   async createPurchaseOrder(user: MerchantUser, storeId: string, body: CreatePurchaseOrderDto) {

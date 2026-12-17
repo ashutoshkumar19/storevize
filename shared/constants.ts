@@ -167,6 +167,13 @@ export const ID_PREFIXES = {
   SKU: 'SKU-',
   CUSTOM_DOMAIN: 'dom_',
   DNS_RECORD: 'dns_',
+  INDUSTRY_BLUEPRINT: 'ind_',
+  STORE_CONFIG: 'scfg_',
+  POS_HELD_CART: 'phc_',
+  POS_SERVICE_ORDER: 'srv_',
+  POS_SERVICE_NUMBER: 'SRV-',
+  COMPATIBILITY: 'cmp_',
+  INVENTORY_UNIT: 'iunit_',
 } as const;
 
 export const DOMAIN_DEFAULTS = {

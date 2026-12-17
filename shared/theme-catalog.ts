@@ -1143,3 +1143,43 @@ export const THEME_INDUSTRY_GROUPS = [
   'Lifestyle & Media',
   'Specialty & Gifts',
 ] as const;
+
+export type ThemePageArchitecture =
+  | 'automotive-fitment'
+  | 'fashion-lookbook'
+  | 'editorial-press'
+  | 'tech-spec-matrix'
+  | 'interior-room'
+  | 'artisan-atelier'
+  | 'b2b-quick-order'
+  | 'classic-gallery';
+
+/**
+ * Derives structural page architecture & compatible industries from any ThemeVisualDefinition
+ * so every theme renders a distinct, industry-optimized storefront structure while staying cross-compatible.
+ */
+export function resolveThemeArchitecture(def: Pick<ThemeVisualDefinition, 'industryGroup' | 'heroLayout' | 'cardVariant'>): {
+  pageArchitecture: ThemePageArchitecture;
+  compatibleIndustries: string[];
+} {
+  switch (def.industryGroup) {
+    case 'Automotive & Accessories':
+      return { pageArchitecture: 'automotive-fitment', compatibleIndustries: ['automotive', 'b2b-industrial', 'general-retail'] };
+    case 'Fashion & Apparel':
+      return { pageArchitecture: 'fashion-lookbook', compatibleIndustries: ['clothing', 'sports', 'jewelry', 'general-retail'] };
+    case 'Tech & Gaming':
+    case 'Digital & Services':
+      return { pageArchitecture: 'tech-spec-matrix', compatibleIndustries: ['electronics', 'digital-services', 'automotive', 'general-retail'] };
+    case 'Home & Artisan':
+    case 'Indian & Heritage':
+      return { pageArchitecture: 'artisan-atelier', compatibleIndustries: ['artisan', 'furniture', 'clothing', 'general-retail'] };
+    case 'Retail & B2B':
+      return { pageArchitecture: 'b2b-quick-order', compatibleIndustries: ['b2b-industrial', 'grocery', 'pharmacy', 'general-retail'] };
+    case 'Lifestyle & Media':
+      return { pageArchitecture: 'editorial-press', compatibleIndustries: ['books', 'artisan', 'general-retail'] };
+    case 'Luxury & Jewelry':
+      return { pageArchitecture: 'classic-gallery', compatibleIndustries: ['jewelry', 'furniture', 'clothing', 'general-retail'] };
+    default:
+      return { pageArchitecture: 'classic-gallery', compatibleIndustries: ['universal'] };
+  }
+}

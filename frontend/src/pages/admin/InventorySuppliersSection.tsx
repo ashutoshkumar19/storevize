@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Modal, SectionHeader, StatusText } from '../../components/ui/Primitives';
 import { apiRequest } from '../../lib/api';
 import { calculateAvailableToPromise, formatMoney } from '../../../../shared/commerce-engine';
-import type { Product, PurchaseOrder, StockMovement, Store, Supplier, Warehouse, WarehouseStock } from '../../../../shared/types';
+import type { InventoryUnitRecord, Product, PurchaseOrder, StockMovement, Store, StoreIndustryConfig, Supplier, Warehouse, WarehouseStock } from '../../../../shared/types';
 import { useAppStore } from '../../store/useAppStore';
 
 interface InventoryPayload {
@@ -13,27 +13,39 @@ interface InventoryPayload {
   suppliers: Supplier[];
   purchaseOrders: PurchaseOrder[];
   products: Product[];
+  inventoryUnits?: InventoryUnitRecord[];
 }
 
 export function InventorySuppliersSection({ store }: { store: Store }) {
   const { pushToast } = useAppStore();
   const [data, setData] = useState<InventoryPayload | null>(null);
-  const [tab, setTab] = useState<'stock' | 'procurement' | 'audit'>('stock');
+  const [industryConfig, setIndustryConfig] = useState<StoreIndustryConfig | null>(null);
+  const [tab, setTab] = useState<'stock' | 'units' | 'procurement' | 'audit'>('stock');
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [poOpen, setPoOpen] = useState(false);
+  const [unitOpen, setUnitOpen] = useState(false);
 
   const [selProductId, setSelProductId] = useState('');
+  const [selVariantId, setSelVariantId] = useState('');
   const [selWarehouseId, setSelWarehouseId] = useState('');
   const [targetWarehouseId, setTargetWarehouseId] = useState('');
   const [reason, setReason] = useState<'restock' | 'adjustment' | 'transfer'>('restock');
   const [delta, setDelta] = useState('10');
 
+  const [unitSerial, setUnitSerial] = useState('');
+  const [unitBatch, setUnitBatch] = useState('');
+  const [unitExpiry, setUnitExpiry] = useState('');
+
   const [poSupplierId, setPoSupplierId] = useState('');
   const [poQty, setPoQty] = useState('15');
 
   const load = async () => {
-    const res = await apiRequest<InventoryPayload>(`/stores/${store.id}/operations/inventory`);
+    const [res, cfgRes] = await Promise.all([
+      apiRequest<InventoryPayload>(`/stores/${store.id}/operations/inventory`),
+      apiRequest<{ config: StoreIndustryConfig }>(`/stores/${store.id}/configuration`).catch(() => ({ config: null })),
+    ]);
     setData(res);
+    if (cfgRes.config) setIndustryConfig(cfgRes.config);
     if (!selProductId && res.products[0]) setSelProductId(res.products[0].id);
     if (!selWarehouseId && res.warehouses[0]) setSelWarehouseId(res.warehouses[0].id);
     if (!targetWarehouseId && res.warehouses[1]) setTargetWarehouseId(res.warehouses[1].id);
@@ -51,6 +63,7 @@ export function InventorySuppliersSection({ store }: { store: Store }) {
         method: 'POST',
         body: JSON.stringify({
           productId: selProductId,
+          variantId: selVariantId || undefined,
           warehouseId: selWarehouseId,
           targetWarehouseId: reason === 'transfer' ? targetWarehouseId : undefined,
           delta: Number(delta),
@@ -145,6 +158,9 @@ export function InventorySuppliersSection({ store }: { store: Store }) {
       <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-lg w-fit text-xs font-medium">
         {[
           { id: 'stock', label: 'Warehouse ATP Matrix' },
+          ...(industryConfig?.inventoryProfile.trackSerialNumbers || industryConfig?.inventoryProfile.trackBatchesAndExpiry || (data.inventoryUnits?.length ?? 0) > 0
+            ? [{ id: 'units', label: `${industryConfig?.inventoryProfile.serialLabel || 'Serial / Batch Units'} (${data.inventoryUnits?.length ?? 0})` }]
+            : []),
           { id: 'procurement', label: `Suppliers & POs (${data.purchaseOrders.length})` },
           { id: 'audit', label: `Stock Audit Log (${data.movements.length})` },
         ].map((t) => (
@@ -195,6 +211,53 @@ export function InventorySuppliersSection({ store }: { store: Store }) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {tab === 'units' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold">{industryConfig?.inventoryProfile.serialLabel || 'Serialized & Batch Units'}</h3>
+              <p className="text-xs text-slate-500">Track individual VINs, IMEIs, serial numbers, or edition/expiry batches per warehouse.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnitOpen(true)}
+              className="px-3 py-1.5 text-xs font-semibold bg-[#1875F0] text-white rounded-md"
+            >
+              + Register Unit
+            </button>
+          </div>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th className="text-left p-2.5">Serial / VIN / Batch</th>
+                <th className="text-left p-2.5">Product</th>
+                <th className="text-left p-2.5">Warehouse</th>
+                <th className="text-left p-2.5">Expiry / Warranty</th>
+                <th className="text-left p-2.5">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {(data.inventoryUnits ?? []).map((u) => (
+                <tr key={u.id}>
+                  <td className="p-2.5 font-mono-tabular font-semibold">{u.serialOrVin}{u.batchOrIsbn ? ` · ${u.batchOrIsbn}` : ''}</td>
+                  <td className="p-2.5">{productTitle(u.productId)}</td>
+                  <td className="p-2.5 font-mono-tabular">{warehouseName(u.warehouseId)}</td>
+                  <td className="p-2.5 font-mono-tabular text-slate-500">{u.expiryOrWarrantyEnd || '—'}</td>
+                  <td className="p-2.5 capitalize">{u.status}</td>
+                </tr>
+              ))}
+              {(data.inventoryUnits ?? []).length === 0 && (
+                <tr>
+                  <td colSpan={5} className="p-6 text-center text-slate-400">
+                    No serialized/batch units registered yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       )}
 
@@ -283,10 +346,21 @@ export function InventorySuppliersSection({ store }: { store: Store }) {
           </div>
           <div>
             <label htmlFor="inv-prod" className="block text-xs font-medium mb-1">Product</label>
-            <select id="inv-prod" value={selProductId} onChange={(e) => setSelProductId(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg">
+            <select id="inv-prod" value={selProductId} onChange={(e) => { setSelProductId(e.target.value); setSelVariantId(''); }} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg">
               {data.products.map((p) => <option key={p.id} value={p.id}>{p.title} ({p.stock} total)</option>)}
             </select>
           </div>
+          {(data.products.find((p) => p.id === selProductId)?.variants.length ?? 0) > 0 && (
+            <div>
+              <label className="block text-xs font-medium mb-1">Variant (Optional)</label>
+              <select value={selVariantId} onChange={(e) => setSelVariantId(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg">
+                <option value="">All / Base Product</option>
+                {data.products.find((p) => p.id === selProductId)?.variants.map((v) => (
+                  <option key={v.id} value={v.id}>{v.title} ({v.sku} · {v.stock} left)</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div>
             <label htmlFor="inv-wh" className="block text-xs font-medium mb-1">{reason === 'transfer' ? 'Source Warehouse' : 'Warehouse'}</label>
             <select id="inv-wh" value={selWarehouseId} onChange={(e) => setSelWarehouseId(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg">
@@ -308,6 +382,66 @@ export function InventorySuppliersSection({ store }: { store: Store }) {
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAdjustOpen(false)} className="px-4 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg">Cancel</button>
             <button type="submit" className="px-4 py-2 text-xs font-medium bg-blue-600 text-white rounded-lg">Apply Movement</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={unitOpen} title="Register Serialized / Batch Unit" onClose={() => setUnitOpen(false)}>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await apiRequest(`/stores/${store.id}/operations/inventory/units`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  productId: selProductId,
+                  warehouseId: selWarehouseId,
+                  serialOrVin: unitSerial,
+                  batchOrIsbn: unitBatch || undefined,
+                  expiryOrWarrantyEnd: unitExpiry || undefined,
+                }),
+              });
+              pushToast('success', 'Inventory unit registered.');
+              setUnitSerial('');
+              setUnitBatch('');
+              setUnitExpiry('');
+              setUnitOpen(false);
+              await load();
+            } catch (err) {
+              pushToast('error', err instanceof Error ? err.message : 'Unable to register unit.');
+            }
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-medium mb-1">Product</label>
+            <select value={selProductId} onChange={(e) => setSelProductId(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg">
+              {data.products.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Warehouse</label>
+            <select value={selWarehouseId} onChange={(e) => setSelWarehouseId(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg">
+              {data.warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">{industryConfig?.inventoryProfile.serialLabel || 'Serial / VIN / IMEI'}</label>
+            <input required value={unitSerial} onChange={(e) => setUnitSerial(e.target.value)} className="w-full px-3 py-2 text-sm font-mono-tabular bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">{industryConfig?.inventoryProfile.batchLabel || 'Batch / Lot'}</label>
+              <input value={unitBatch} onChange={(e) => setUnitBatch(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Expiry / Warranty End</label>
+              <input type="date" value={unitExpiry} onChange={(e) => setUnitExpiry(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setUnitOpen(false)} className="px-4 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg">Cancel</button>
+            <button type="submit" className="px-4 py-2 text-xs font-semibold bg-[#1875F0] text-white rounded-lg">Register Unit</button>
           </div>
         </form>
       </Modal>

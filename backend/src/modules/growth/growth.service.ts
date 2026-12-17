@@ -6,6 +6,7 @@ import tls from 'node:tls';
 import { computeStoreAnalytics, evaluateAutomationRule, isPrivateOrLocalHostname, roundMoney, sanitizeUrl } from '../../../../shared/commerce-engine';
 import { CURRENCY_DEFAULTS, ID_PREFIXES, LOGISTICS_DEFAULTS, RBAC_ROLES } from '../../../../shared/constants';
 import { VALID_THEME_IDS } from '../../../../shared/theme-catalog';
+import { sanitizeRichHtml } from '../../../../shared/link-resolver';
 import { isValidUiLibraryId } from '../../../../shared/ui-libraries';
 import type { AutomationRule, CmsPage, Discount, GiftCard, MerchantUser, ShippingZone, TaxRule } from '../../../../shared/types';
 import { makeId, slugify } from '../../common/validation.util';
@@ -151,6 +152,10 @@ export class GrowthService {
       if (body.gridColumns !== undefined) existing.gridColumns = body.gridColumns;
       if (body.sectionSpacing !== undefined) existing.sectionSpacing = body.sectionSpacing;
       if (body.heroLayoutOverride !== undefined) existing.heroLayoutOverride = body.heroLayoutOverride || undefined;
+      if (body.pageArchitectureOverride !== undefined) existing.pageArchitectureOverride = body.pageArchitectureOverride || undefined;
+      if (body.pdpArchitectureOverride !== undefined) existing.pdpArchitectureOverride = body.pdpArchitectureOverride || undefined;
+      if (body.cardVariantOverride !== undefined) existing.cardVariantOverride = body.cardVariantOverride || undefined;
+      if (body.industryWidgetOverrides !== undefined) existing.industryWidgetOverrides = body.industryWidgetOverrides;
       if (body.logoImageUrl !== undefined) existing.logoImageUrl = body.logoImageUrl ? sanitizeUrl(body.logoImageUrl) : undefined;
       if (body.faviconUrl !== undefined) existing.faviconUrl = body.faviconUrl ? sanitizeUrl(body.faviconUrl) : undefined;
       if (body.headerSticky !== undefined) existing.headerSticky = Boolean(body.headerSticky);
@@ -173,8 +178,11 @@ export class GrowthService {
           id: String(lnk.id || `lnk_${i + 1}`).slice(0, 64),
           label: String(lnk.label || 'Link').slice(0, 80),
           target: String(lnk.target || 'home').replace(/^javascript:/i, '#').slice(0, 300),
+          ...(lnk.linkRef ? { linkRef: lnk.linkRef } : {}),
           visible: lnk.visible !== false,
+          ...(lnk.openInNewTab ? { openInNewTab: true } : {}),
           ...(lnk.column ? { column: lnk.column } : {}),
+          ...(Array.isArray(lnk.children) && lnk.children.length > 0 ? { children: lnk.children.slice(0, 12) } : {}),
         }));
       if (Array.isArray(body.headerLinks)) {
         existing.headerLinks = sanitizeNavLinks(body.headerLinks);
@@ -186,6 +194,7 @@ export class GrowthService {
         existing.sections = body.sections.map((sec) => ({
           ...sec,
           imageUrl: sec.imageUrl ? sanitizeUrl(sec.imageUrl) : undefined,
+          htmlContent: sec.htmlContent ? sanitizeRichHtml(sec.htmlContent) : undefined,
         }));
       }
       existing.publishedAt = new Date().toISOString();
@@ -319,12 +328,29 @@ export class GrowthService {
 
     const page = await this.growthRepo.runTransaction((draft) => {
       const now = new Date().toISOString();
+      const safeContent = sanitizeRichHtml(body.content || '');
+      const safeKind = (['page', 'blog', 'policy', 'landing'] as const).includes(body.kind as 'page')
+        ? (body.kind as CmsPage['kind'])
+        : 'page';
+      const safeBlocks = Array.isArray(body.blocks)
+        ? body.blocks.map((b) => ({
+            ...b,
+            imageUrl: b.imageUrl ? sanitizeUrl(b.imageUrl) : undefined,
+            htmlContent: b.htmlContent ? sanitizeRichHtml(b.htmlContent) : undefined,
+          }))
+        : undefined;
+      const safePlacements = Array.isArray(body.placements) ? body.placements : undefined;
+
       if (body.id) {
         const existing = draft.cmsPages.find((p) => p.id === body.id && p.storeId === storeId && p.tenantId === user.tenantId);
         if (existing) {
           existing.title = title;
           existing.slug = slug;
-          existing.content = body.content ?? existing.content;
+          existing.kind = safeKind;
+          existing.content = body.content !== undefined ? safeContent : existing.content;
+          if (safeBlocks !== undefined) existing.blocks = safeBlocks;
+          if (safePlacements !== undefined) existing.placements = safePlacements;
+          if (body.layoutSettings !== undefined) existing.layoutSettings = body.layoutSettings;
           existing.status = body.status ?? existing.status;
           existing.seoTitle = body.seoTitle || title;
           existing.seoDescription = body.seoDescription || existing.seoDescription;
@@ -338,11 +364,14 @@ export class GrowthService {
         tenantId: user.tenantId,
         slug,
         title,
-        kind: body.kind === 'blog' ? 'blog' : 'page',
+        kind: safeKind,
         status: body.status === 'draft' ? 'draft' : 'published',
-        content: body.content || '',
+        content: safeContent,
+        blocks: safeBlocks ?? [],
+        placements: safePlacements ?? [],
+        layoutSettings: body.layoutSettings ?? { containerWidth: 'standard', showHeader: true, showFooter: true, showBreadcrumb: true },
         seoTitle: body.seoTitle || title,
-        seoDescription: body.seoDescription || (body.content || '').slice(0, 155),
+        seoDescription: body.seoDescription || safeContent.slice(0, 155),
         updatedAt: now,
       };
       draft.cmsPages.unshift(next);

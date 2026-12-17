@@ -142,6 +142,12 @@ export async function loadStateFromRelationalTables(pool: Pool): Promise<Databas
     automationRulesRes,
     automationLogsRes,
     posSessionsRes,
+    posHeldCartsRes,
+    posServiceOrdersRes,
+    industryBlueprintsRes,
+    storeIndustryConfigsRes,
+    productCompatibilityRes,
+    inventoryUnitsRes,
     wishlistsRes,
     backgroundJobsRes,
     auditLogsRes,
@@ -185,6 +191,12 @@ export async function loadStateFromRelationalTables(pool: Pool): Promise<Databas
     pool.query('SELECT payload FROM automation_rules'),
     pool.query('SELECT payload FROM automation_logs ORDER BY created_at DESC LIMIT 1000'),
     pool.query('SELECT payload FROM pos_sessions'),
+    pool.query('SELECT payload FROM pos_held_carts'),
+    pool.query('SELECT payload FROM pos_service_orders'),
+    pool.query('SELECT definition FROM industry_blueprints'),
+    pool.query('SELECT config FROM store_industry_configs'),
+    pool.query('SELECT * FROM product_compatibility'),
+    pool.query('SELECT * FROM inventory_units'),
     pool.query('SELECT payload FROM wishlists'),
     pool.query('SELECT payload FROM background_jobs ORDER BY created_at DESC LIMIT 1500'),
     pool.query('SELECT payload FROM audit_logs ORDER BY created_at DESC LIMIT 1500'),
@@ -236,6 +248,8 @@ export async function loadStateFromRelationalTables(pool: Pool): Promise<Databas
       timezone: s.timezone ?? 'UTC',
       customDomain: s.custom_domain ?? '',
       activeThemeId: s.active_theme_id ?? 'minimal-luxury',
+      industryId: s.industry_id ?? 'general-retail',
+      storeTypeMode: s.store_type_mode ?? 'preset',
       published: Boolean(s.published),
       seoTitle: s.seo_title ?? '',
       seoDescription: s.seo_description ?? '',
@@ -442,6 +456,37 @@ export async function loadStateFromRelationalTables(pool: Pool): Promise<Databas
     automationRules: extractPayload(automationRulesRes),
     automationLogs: extractPayload(automationLogsRes),
     posSessions: extractPayload(posSessionsRes),
+    posHeldCarts: extractPayload(posHeldCartsRes),
+    posServiceOrders: extractPayload(posServiceOrdersRes),
+    industryBlueprints: industryBlueprintsRes.rows.map((r) => r.definition),
+    storeIndustryConfigs: storeIndustryConfigsRes.rows.map((r) => r.config),
+    productCompatibility: productCompatibilityRes.rows.map((pc) => ({
+      id: pc.id,
+      storeId: pc.store_id,
+      tenantId: pc.tenant_id,
+      productId: pc.product_id,
+      dimensionType: pc.dimension_type ?? 'vehicle',
+      make: pc.make ?? '',
+      model: pc.model ?? '',
+      yearFrom: pc.year_from !== null && pc.year_from !== undefined ? Number(pc.year_from) : undefined,
+      yearTo: pc.year_to !== null && pc.year_to !== undefined ? Number(pc.year_to) : undefined,
+      trim: pc.trim ?? undefined,
+      notes: pc.notes ?? undefined,
+    })),
+    inventoryUnits: inventoryUnitsRes.rows.map((iu) => ({
+      id: iu.id,
+      storeId: iu.store_id,
+      tenantId: iu.tenant_id,
+      productId: iu.product_id,
+      variantId: iu.variant_id || undefined,
+      warehouseId: iu.warehouse_id,
+      serialOrVin: iu.serial_or_vin ?? '',
+      batchOrIsbn: iu.batch_or_isbn || undefined,
+      status: iu.status ?? 'available',
+      expiryOrWarrantyEnd: iu.expiry_or_warranty_end || undefined,
+      metadata: iu.metadata ?? {},
+      createdAt: toIso(iu.created_at),
+    })),
     wishlists: extractPayload(wishlistsRes),
     backgroundJobs: extractPayload(backgroundJobsRes),
     auditLogs: extractPayload(auditLogsRes),
@@ -590,9 +635,9 @@ export async function syncStateDiffToRelationalTables(
          id, tenant_id, name, slug, tagline, logo_text, email, phone, address,
          country, default_currency, supported_currencies, default_locale, supported_locales,
          supported_countries, show_region_selector, social_logins,
-         timezone, custom_domain, active_theme_id, published, seo_title, seo_description,
+         timezone, custom_domain, active_theme_id, industry_id, store_type_mode, published, seo_title, seo_description,
          tax_inclusive_pricing, guest_checkout_enabled, analytics_ga_id, meta_pixel_id, created_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14::jsonb,$15::jsonb,$16,$17::jsonb,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14::jsonb,$15::jsonb,$16,$17::jsonb,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
        ON CONFLICT (id) DO UPDATE SET
          name = EXCLUDED.name, slug = EXCLUDED.slug, tagline = EXCLUDED.tagline,
          logo_text = EXCLUDED.logo_text, email = EXCLUDED.email, phone = EXCLUDED.phone,
@@ -601,6 +646,7 @@ export async function syncStateDiffToRelationalTables(
          supported_locales = EXCLUDED.supported_locales, supported_countries = EXCLUDED.supported_countries,
          show_region_selector = EXCLUDED.show_region_selector, social_logins = EXCLUDED.social_logins, timezone = EXCLUDED.timezone,
          custom_domain = EXCLUDED.custom_domain, active_theme_id = EXCLUDED.active_theme_id,
+         industry_id = EXCLUDED.industry_id, store_type_mode = EXCLUDED.store_type_mode,
          published = EXCLUDED.published, seo_title = EXCLUDED.seo_title, seo_description = EXCLUDED.seo_description,
          tax_inclusive_pricing = EXCLUDED.tax_inclusive_pricing, guest_checkout_enabled = EXCLUDED.guest_checkout_enabled,
          analytics_ga_id = EXCLUDED.analytics_ga_id, meta_pixel_id = EXCLUDED.meta_pixel_id`,
@@ -612,7 +658,9 @@ export async function syncStateDiffToRelationalTables(
         s.showRegionSelector !== false,
         JSON.stringify(s.socialLogins ?? {}),
         s.timezone ?? 'UTC',
-        s.customDomain ?? '', s.activeThemeId ?? 'minimal-luxury', Boolean(s.published),
+        s.customDomain ?? '', s.activeThemeId ?? 'minimal-luxury',
+        s.industryId ?? 'general-retail', s.storeTypeMode ?? 'preset',
+        Boolean(s.published),
         s.seoTitle ?? '', s.seoDescription ?? '', Boolean(s.taxInclusivePricing), Boolean(s.guestCheckoutEnabled),
         s.analyticsGaId ?? '', s.metaPixelId ?? '', s.createdAt || new Date().toISOString(),
       ],
@@ -928,7 +976,11 @@ export async function syncStateDiffToRelationalTables(
       await ensureTenantRls(tid);
       const { cols, vals, conflictUpdate } = build(item, tid);
       const placeholders = cols
-        .map((c, i) => (c === 'payload' || c === 'config' || c === 'blocks' || c === 'items' ? `$${i + 1}::jsonb` : `$${i + 1}`))
+        .map((c, i) =>
+          c === 'payload' || c === 'config' || c === 'blocks' || c === 'items' || c === 'placements' || c === 'layout_settings' || c === 'metadata'
+            ? `$${i + 1}::jsonb`
+            : `$${i + 1}`,
+        )
         .join(', ');
       await client.query(
         `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders}) ON CONFLICT (id) DO ${conflictUpdate}`,
@@ -945,9 +997,13 @@ export async function syncStateDiffToRelationalTables(
   }));
 
   await runPerItem('cms_pages', prev?.cmsPages, next.cmsPages, (p, tid) => ({
-    cols: ['id', 'store_id', 'tenant_id', 'slug', 'title', 'content', 'status', 'payload', 'updated_at'],
-    vals: [p.id, p.storeId, tid, p.slug, p.title, p.content ?? '', p.status ?? 'published', JSON.stringify(p), p.updatedAt || new Date().toISOString()],
-    conflictUpdate: 'UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title, content = EXCLUDED.content, status = EXCLUDED.status, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at',
+    cols: ['id', 'store_id', 'tenant_id', 'slug', 'title', 'content', 'blocks', 'placements', 'layout_settings', 'status', 'payload', 'updated_at'],
+    vals: [
+      p.id, p.storeId, tid, p.slug, p.title, p.content ?? '',
+      JSON.stringify(p.blocks ?? []), JSON.stringify(p.placements ?? []), JSON.stringify(p.layoutSettings ?? {}),
+      p.status ?? 'published', JSON.stringify(p), p.updatedAt || new Date().toISOString(),
+    ],
+    conflictUpdate: 'UPDATE SET slug = EXCLUDED.slug, title = EXCLUDED.title, content = EXCLUDED.content, blocks = EXCLUDED.blocks, placements = EXCLUDED.placements, layout_settings = EXCLUDED.layout_settings, status = EXCLUDED.status, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at',
   }));
 
   await runPerItem('custom_domains', prev?.customDomains, next.customDomains, (d, tid) => ({
@@ -1069,6 +1125,52 @@ export async function syncStateDiffToRelationalTables(
     vals: [ps.id, ps.storeId, tid, ps.status ?? 'open', JSON.stringify(ps)],
     conflictUpdate: 'UPDATE SET status = EXCLUDED.status, payload = EXCLUDED.payload',
   }));
+
+  await runPerItem('pos_held_carts', prev?.posHeldCarts, next.posHeldCarts, (hc, tid) => ({
+    cols: ['id', 'store_id', 'tenant_id', 'warehouse_id', 'label', 'payload', 'created_at'],
+    vals: [hc.id, hc.storeId, tid, hc.warehouseId ?? '', hc.label ?? '', JSON.stringify(hc), hc.createdAt || new Date().toISOString()],
+    conflictUpdate: 'UPDATE SET warehouse_id = EXCLUDED.warehouse_id, label = EXCLUDED.label, payload = EXCLUDED.payload',
+  }));
+
+  await runPerItem('pos_service_orders', prev?.posServiceOrders, next.posServiceOrders, (so, tid) => ({
+    cols: ['id', 'store_id', 'tenant_id', 'ticket_number', 'kind', 'status', 'payload', 'updated_at'],
+    vals: [so.id, so.storeId, tid, so.ticketNumber ?? '', so.kind ?? 'service_bay', so.status ?? 'intake', JSON.stringify(so), so.updatedAt || new Date().toISOString()],
+    conflictUpdate: 'UPDATE SET ticket_number = EXCLUDED.ticket_number, kind = EXCLUDED.kind, status = EXCLUDED.status, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at',
+  }));
+
+  await runPerItem('store_industry_configs', prev?.storeIndustryConfigs, next.storeIndustryConfigs, (sc, tid) => ({
+    cols: ['id', 'store_id', 'tenant_id', 'industry_id', 'blueprint_version', 'config', 'updated_at'],
+    vals: [sc.id, sc.storeId, tid, sc.industryId, sc.blueprintVersion ?? 1, JSON.stringify(sc), sc.updatedAt || new Date().toISOString()],
+    conflictUpdate: 'UPDATE SET industry_id = EXCLUDED.industry_id, blueprint_version = EXCLUDED.blueprint_version, config = EXCLUDED.config, updated_at = EXCLUDED.updated_at',
+  }));
+
+  await runPerItem('product_compatibility', prev?.productCompatibility, next.productCompatibility, (pc, tid) => ({
+    cols: ['id', 'store_id', 'tenant_id', 'product_id', 'dimension_type', 'make', 'model', 'year_from', 'year_to', 'trim', 'notes'],
+    vals: [pc.id, pc.storeId, tid, pc.productId, pc.dimensionType ?? 'vehicle', pc.make ?? '', pc.model ?? '', pc.yearFrom ?? null, pc.yearTo ?? null, pc.trim ?? '', pc.notes ?? ''],
+    conflictUpdate: 'UPDATE SET dimension_type = EXCLUDED.dimension_type, make = EXCLUDED.make, model = EXCLUDED.model, year_from = EXCLUDED.year_from, year_to = EXCLUDED.year_to, trim = EXCLUDED.trim, notes = EXCLUDED.notes',
+  }));
+
+  await runPerItem('inventory_units', prev?.inventoryUnits, next.inventoryUnits, (iu, tid) => ({
+    cols: ['id', 'store_id', 'tenant_id', 'product_id', 'variant_id', 'warehouse_id', 'serial_or_vin', 'batch_or_isbn', 'status', 'expiry_or_warranty_end', 'metadata', 'created_at'],
+    vals: [iu.id, iu.storeId, tid, iu.productId, iu.variantId ?? '', iu.warehouseId, iu.serialOrVin ?? '', iu.batchOrIsbn ?? '', iu.status ?? 'available', iu.expiryOrWarrantyEnd ?? '', JSON.stringify(iu.metadata ?? {}), iu.createdAt || new Date().toISOString()],
+    conflictUpdate: 'UPDATE SET variant_id = EXCLUDED.variant_id, warehouse_id = EXCLUDED.warehouse_id, serial_or_vin = EXCLUDED.serial_or_vin, batch_or_isbn = EXCLUDED.batch_or_isbn, status = EXCLUDED.status, expiry_or_warranty_end = EXCLUDED.expiry_or_warranty_end, metadata = EXCLUDED.metadata',
+  }));
+
+  const ibDiff = diffByKey(prev?.industryBlueprints, next.industryBlueprints, (ib) => ib.id);
+  for (const id of ibDiff.deletedKeys) {
+    const old = (prev?.industryBlueprints ?? []).find((x) => x.id === id);
+    if (old?.tenantId) await ensureTenantRls(old.tenantId);
+    await client.query('DELETE FROM industry_blueprints WHERE id = $1', [id]);
+  }
+  for (const ib of ibDiff.upserts) {
+    if (ib.tenantId) await ensureTenantRls(ib.tenantId);
+    await client.query(
+      `INSERT INTO industry_blueprints (id, tenant_id, slug, name, version, is_system, definition, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug, name = EXCLUDED.name, version = EXCLUDED.version, definition = EXCLUDED.definition, updated_at = NOW()`,
+      [ib.id, ib.tenantId ?? null, ib.slug, ib.name, ib.version ?? 1, Boolean(ib.isSystem), JSON.stringify(ib)],
+    );
+  }
 
   await runPerItem('api_keys', prev?.apiKeys, next.apiKeys, (ak, tid) => ({
     cols: ['id', 'store_id', 'tenant_id', 'name', 'key_prefix', 'payload'],

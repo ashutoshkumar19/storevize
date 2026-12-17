@@ -3,7 +3,8 @@ import React, { useEffect, useState } from 'react';
 import { EmptyState, Modal, SafeImage, SectionHeader, StatusText } from '../../components/ui/Primitives';
 import { apiRequest, uploadStoreMedia } from '../../lib/api';
 import { formatMoney } from '../../../../shared/commerce-engine';
-import type { Category, Product, ProductOption, ProductOptionType, ProductType, ProductVariant, Store } from '../../../../shared/types';
+import type { Category, Product, ProductOption, ProductOptionType, ProductType, ProductVariant, Store, StoreIndustryConfig } from '../../../../shared/types';
+import { DynamicAttributeForm, type CompatibilityDraft } from '../../components/admin/catalog/DynamicAttributeForm';
 import { useAppStore } from '../../store/useAppStore';
 
 const IMAGE_LIBRARY = [
@@ -82,10 +83,19 @@ export function CatalogSection({ store }: { store: Store }) {
   const [bundleItems, setBundleItems] = useState<{ productId: string; title?: string; quantity: number }[]>([]);
 
   // Tab 4: Specs, Custom Fields & SEO
+  const [industryConfig, setIndustryConfig] = useState<StoreIndustryConfig | null>(null);
+  const [schemaAttributes, setSchemaAttributes] = useState<Record<string, string>>({});
+  const [compatibilityRows, setCompatibilityRows] = useState<CompatibilityDraft[]>([]);
   const [attributesList, setAttributesList] = useState<{ key: string; value: string }[]>([]);
   const [customFieldsList, setCustomFieldsList] = useState<{ key: string; value: string }[]>([]);
   const [seoTitle, setSeoTitle] = useState('');
   const [seoDescription, setSeoDescription] = useState('');
+
+  useEffect(() => {
+    apiRequest<{ config: StoreIndustryConfig }>(`/stores/${store.id}/configuration`)
+      .then((res) => setIndustryConfig(res.config))
+      .catch(() => setIndustryConfig(null));
+  }, [store.id]);
 
   const load = async () => {
     setLoading(true);
@@ -133,7 +143,9 @@ export function CatalogSection({ store }: { store: Store }) {
     setSubscriptionDiscountPercent('10');
     setVolumeTiers([]);
     setBundleItems([]);
-    setAttributesList([{ key: 'Material', value: '' }]);
+    setSchemaAttributes({});
+    setCompatibilityRows([]);
+    setAttributesList([]);
     setCustomFieldsList([]);
     setSeoTitle('');
     setSeoDescription('');
@@ -171,7 +183,16 @@ export function CatalogSection({ store }: { store: Store }) {
     setSubscriptionDiscountPercent(String(p.subscriptionDiscountPercent ?? 10));
     setVolumeTiers(structuredClone(p.volumeTiers || []));
     setBundleItems(structuredClone(p.bundleItems || []));
-    setAttributesList(Object.entries(p.attributes || {}).map(([key, value]) => ({ key, value })));
+    const schemaKeys = new Set((industryConfig?.attributeDefinitions ?? []).map((a) => a.key));
+    const schemaAttrs: Record<string, string> = {};
+    const extraAttrs: { key: string; value: string }[] = [];
+    for (const [k, v] of Object.entries(p.attributes || {})) {
+      if (schemaKeys.has(k)) schemaAttrs[k] = v;
+      else extraAttrs.push({ key: k, value: v });
+    }
+    setSchemaAttributes(schemaAttrs);
+    setCompatibilityRows(structuredClone(p.compatibility || []));
+    setAttributesList(extraAttrs);
     setCustomFieldsList(Object.entries(p.customFields || {}).map(([key, value]) => ({ key, value })));
     setSeoTitle(p.seoTitle || '');
     setSeoDescription(p.seoDescription || '');
@@ -181,7 +202,8 @@ export function CatalogSection({ store }: { store: Store }) {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const attributes = Object.fromEntries(attributesList.filter((a) => a.key.trim()).map((a) => [a.key.trim(), a.value.trim()]));
+      const extraAttributes = Object.fromEntries(attributesList.filter((a) => a.key.trim()).map((a) => [a.key.trim(), a.value.trim()]));
+      const attributes = { ...extraAttributes, ...schemaAttributes };
       const customFields = Object.fromEntries(customFieldsList.filter((a) => a.key.trim()).map((a) => [a.key.trim(), a.value.trim()]));
       const payload = {
         title: title.trim(),
@@ -213,6 +235,7 @@ export function CatalogSection({ store }: { store: Store }) {
         subscriptionDiscountPercent: subscriptionInterval ? Number(subscriptionDiscountPercent) || 0 : undefined,
         attributes,
         customFields,
+        compatibility: compatibilityRows.filter((c) => c.make.trim() || c.model.trim()),
         seoTitle: seoTitle.trim() || title.trim(),
         seoDescription: seoDescription.trim() || description.trim().slice(0, 155),
       };
@@ -1131,6 +1154,33 @@ export function CatalogSection({ store }: { store: Store }) {
                   </button>
                 </div>
 
+                {industryConfig && industryConfig.variantPresets.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="text-slate-500">Industry Presets:</span>
+                    {industryConfig.variantPresets.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          if (preset.axes[0]) {
+                            setVarAxis1Name(preset.axes[0].name);
+                            setVarAxis1Values(preset.axes[0].defaultValues.join(', '));
+                          }
+                          if (preset.axes[1]) {
+                            setVarAxis2Name(preset.axes[1].name);
+                            setVarAxis2Values(preset.axes[1].defaultValues.join(', '));
+                          } else {
+                            setVarAxis2Values('');
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 hover:border-[#1875F0] text-slate-700 dark:text-slate-200"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {/* Auto-Generate Matrix Helper */}
                 <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-[#DCE3EC] dark:border-slate-800">
                   <input value={varAxis1Name} onChange={(e) => setVarAxis1Name(e.target.value)} placeholder="Axis 1 (Size)" className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded" />
@@ -1501,6 +1551,14 @@ export function CatalogSection({ store }: { store: Store }) {
           {/* TAB 4: ATTRIBUTES, CUSTOM FIELDS & SEO */}
           {editorTab === 'seo' && (
             <div className="space-y-5">
+              <DynamicAttributeForm
+                industryConfig={industryConfig}
+                attributes={schemaAttributes}
+                onChangeAttributes={setSchemaAttributes}
+                compatibility={compatibilityRows}
+                onChangeCompatibility={setCompatibilityRows}
+              />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-4 rounded-lg border border-[#DCE3EC] dark:border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">

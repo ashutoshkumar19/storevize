@@ -1,13 +1,17 @@
-import { Body, Controller, Get, Headers, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { HTTP_HEADERS } from '../../../../shared/constants';
 import { MerchantAuthGuard, type AuthedRequest } from '../../common/guards/auth.guard';
 import type {
   CreateManualOrderDto,
   CreatePosOrderDto,
+  CreatePosServiceOrderDto,
   CreateReturnDto,
+  HoldPosCartDto,
+  PosExchangeDto,
   PosSessionActionDto,
   RefundOrderDto,
   UpdateOrderDto,
+  UpdatePosServiceOrderDto,
   UpdateReturnDto,
 } from '../../dto/commerce.dto';
 import { CommerceService } from './commerce.service';
@@ -101,5 +105,39 @@ export class CommerceController {
     @Headers(HTTP_HEADERS.IDEMPOTENCY_KEY) idempotencyKey?: string,
   ) {
     return this.commerceService.createPosOrder(req.merchantUser!, storeId, body, idempotencyKey);
+  }
+
+  @Post('pos/carts/hold')
+  holdPosCart(@Req() req: AuthedRequest, @Param('storeId') storeId: string, @Body() body: HoldPosCartDto) {
+    return this.commerceService.holdPosCart(req.merchantUser!, storeId, body);
+  }
+
+  @Delete('pos/carts/held/:cartId')
+  discardHeldCart(@Req() req: AuthedRequest, @Param('storeId') storeId: string, @Param('cartId') cartId: string) {
+    return this.commerceService.discardHeldCart(req.merchantUser!, storeId, cartId);
+  }
+
+  @Post('pos/exchange')
+  processPosExchange(@Req() req: AuthedRequest, @Param('storeId') storeId: string, @Body() body: PosExchangeDto) {
+    return this.commerceService.processPosExchange(req.merchantUser!, storeId, body);
+  }
+
+  @Post('pos/service-orders')
+  createPosServiceOrder(
+    @Req() req: AuthedRequest,
+    @Param('storeId') storeId: string,
+    @Body() body: CreatePosServiceOrderDto,
+  ) {
+    return this.commerceService.createPosServiceOrder(req.merchantUser!, storeId, body);
+  }
+
+  @Patch('pos/service-orders/:ticketId')
+  updatePosServiceOrder(
+    @Req() req: AuthedRequest,
+    @Param('storeId') storeId: string,
+    @Param('ticketId') ticketId: string,
+    @Body() body: UpdatePosServiceOrderDto,
+  ) {
+    return this.commerceService.updatePosServiceOrder(req.merchantUser!, storeId, ticketId, body);
   }
 }
