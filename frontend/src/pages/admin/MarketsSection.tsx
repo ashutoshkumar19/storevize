@@ -4,15 +4,7 @@ import { apiRequest } from '../../lib/api';
 import { useAppStore } from '../../store/useAppStore';
 import { computeRelativeExchangeRate } from '../../../../shared/commerce-engine';
 import { WORLD_COUNTRIES, WORLD_CURRENCIES, WORLD_LOCALES } from '../../../../shared/markets-catalog';
-import type { CurrencyRate, SocialLoginProviderConfig, SocialLoginProviderId, Store } from '../../../../shared/types';
-
-const SOCIAL_PROVIDERS: Array<{ id: SocialLoginProviderId; label: string; envHint: string }> = [
-  { id: 'google', label: 'Google', envHint: 'GOOGLE_OAUTH_CLIENT_ID / SECRET' },
-  { id: 'facebook', label: 'Facebook', envHint: 'FACEBOOK_APP_ID / SECRET' },
-  { id: 'instagram', label: 'Instagram', envHint: 'INSTAGRAM_APP_ID / SECRET' },
-  { id: 'x', label: 'X (Twitter)', envHint: 'X_OAUTH_CLIENT_ID / SECRET' },
-  { id: 'apple', label: 'Apple', envHint: 'APPLE_CLIENT_ID / SECRET' },
-];
+import type { CurrencyRate, Store } from '../../../../shared/types';
 
 export function MarketsSection({
   store,
@@ -40,9 +32,6 @@ export function MarketsSection({
     store.supportedCurrencies && store.supportedCurrencies.length > 0 ? store.supportedCurrencies : ['INR', 'USD'],
   );
   const [showRegionSelector, setShowRegionSelector] = useState<boolean>(store.showRegionSelector !== false);
-  const [socialLogins, setSocialLogins] = useState<Partial<Record<SocialLoginProviderId, SocialLoginProviderConfig>>>(
-    store.socialLogins ?? {},
-  );
   const [rateDrafts, setRateDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -57,7 +46,6 @@ export function MarketsSection({
     setSupportedLocales(store.supportedLocales?.length ? store.supportedLocales : ['en-IN', 'en-US']);
     setSupportedCurrencies(store.supportedCurrencies?.length ? store.supportedCurrencies : ['INR', 'USD']);
     setShowRegionSelector(store.showRegionSelector !== false);
-    setSocialLogins(store.socialLogins ?? {});
   }, [store]);
 
   useEffect(() => {
@@ -115,7 +103,6 @@ export function MarketsSection({
           supportedLocales: ensuredLocales,
           supportedCurrencies: ensuredCurrencies,
           showRegionSelector,
-          socialLogins,
         }),
       });
 
@@ -412,72 +399,6 @@ export function MarketsSection({
               );
             })}
           </div>
-        </div>
-      </div>
-
-      {/* Customer Social Logins */}
-      <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-4">
-        <div>
-          <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            Customer Social Logins (Storefront Authentication)
-          </h3>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-            Enable or disable social OAuth providers for customers registering or signing in on this store. Leave Client ID / Secret blank to use platform-wide environment variables.
-          </p>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {SOCIAL_PROVIDERS.map((p) => {
-            const cfg = socialLogins[p.id] ?? { enabled: false, clientId: '', clientSecret: '' };
-            return (
-              <div key={p.id} className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{p.label}</span>
-                  <label className="inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(cfg.enabled)}
-                      onChange={(e) =>
-                        setSocialLogins({
-                          ...socialLogins,
-                          [p.id]: { ...cfg, enabled: e.target.checked },
-                        })
-                      }
-                      className="sr-only peer"
-                    />
-                    <div className="w-9 h-5 bg-zinc-200 dark:bg-zinc-700 rounded-full peer peer-checked:bg-indigo-600 relative after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
-                  </label>
-                </div>
-                {cfg.enabled && (
-                  <div className="space-y-2 pt-1">
-                    <input
-                      type="text"
-                      value={cfg.clientId || ''}
-                      onChange={(e) =>
-                        setSocialLogins({
-                          ...socialLogins,
-                          [p.id]: { ...cfg, clientId: e.target.value },
-                        })
-                      }
-                      placeholder={`Client ID (or ${p.envHint})`}
-                      className="w-full px-2.5 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs"
-                    />
-                    <input
-                      type="password"
-                      value={cfg.clientSecret || ''}
-                      onChange={(e) =>
-                        setSocialLogins({
-                          ...socialLogins,
-                          [p.id]: { ...cfg, clientSecret: e.target.value },
-                        })
-                      }
-                      placeholder="Client Secret (optional if set in env)"
-                      className="w-full px-2.5 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs"
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
         </div>
       </div>
     </div>

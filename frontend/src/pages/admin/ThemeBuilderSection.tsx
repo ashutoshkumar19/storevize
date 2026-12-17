@@ -39,6 +39,7 @@ import type { PageSection, PageSectionType, Product, Store, StorefrontNavLink, T
 import { useAppStore } from '../../store/useAppStore';
 import { StorefrontEngine, type VisualEditSelection } from '../storefront/StorefrontEngine';
 import { ALL_THEMES_ALPHABETICAL, UI_LIBRARIES, UI_LIBRARY_MAP } from '../storefront/theme-definitions';
+import { SocialLoginsTab } from './SocialLoginsTab';
 
 const SECTION_TEMPLATES: { type: PageSectionType; label: string; defaultTitle: string; defaultSubtitle: string }[] = [
   {
@@ -96,7 +97,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [switchingTheme, setSwitchingTheme] = useState<ThemeId | null>(null);
-  const [activeTab, setActiveTab] = useState<'themes' | 'uilib' | 'builder' | 'tokens'>('themes');
+  const [activeTab, setActiveTab] = useState<'themes' | 'uilib' | 'builder' | 'tokens' | 'social'>('themes');
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [previewSubPage, setPreviewSubPage] = useState<'home' | 'catalog' | 'product' | 'account'>('home');
@@ -432,6 +433,7 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
               ['uilib', `UI Component Libraries (${UI_LIBRARIES.length})`],
               ['builder', `Page Sections (${config.sections.length})`],
               ['tokens', 'Design Tokens & Banner'],
+              ['social', 'Social Logins'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -1503,6 +1505,8 @@ export function ThemeBuilderSection({ store, onStoreUpdated }: { store: Store; o
           </div>
         </div>
       )}
+
+      {activeTab === 'social' && <SocialLoginsTab store={store} />}
 
       {/* LIVE RESPONSIVE PREVIEW STAGE */}
       {(() => {

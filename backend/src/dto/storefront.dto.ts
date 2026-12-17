@@ -80,9 +80,23 @@ export interface CreateReviewDto {
   comment: string;
 }
 
-export interface SubmitB2bQuoteDto {
-  companyName: string;
+export interface SubmitB2bQuoteItemDto {
   productId: string;
   quantity: number;
+}
+
+export interface SubmitB2bQuoteDto {
+  companyName?: string;
+  contactName?: string;
+  contactEmail?: string;
+  phoneCountryCode?: string;
+  phone?: string;
+  taxId?: string;
+  paymentTerms?: string;
+  targetDeliveryDate?: string;
+  shippingCity?: string;
+  productId?: string;
+  quantity?: number;
+  items?: SubmitB2bQuoteItemDto[];
   notes?: string;
 }

@@ -178,3 +178,53 @@ export function getCountryAndMajorCurrencies(countryCode?: string, allowedCurren
   }
   return result.sort((a, b) => a.code.localeCompare(b.code));
 }
+
+export interface DialCodeOption {
+  code: string;
+  iso: string;
+  flag: string;
+  country: string;
+}
+
+export const DIAL_CODE_OPTIONS: DialCodeOption[] = [
+  { code: '+91', iso: 'IN', flag: '🇮🇳', country: 'India' },
+  { code: '+1', iso: 'US', flag: '🇺🇸', country: 'United States / Canada' },
+  { code: '+44', iso: 'GB', flag: '🇬🇧', country: 'United Kingdom' },
+  { code: '+971', iso: 'AE', flag: '🇦🇪', country: 'United Arab Emirates' },
+  { code: '+65', iso: 'SG', flag: '🇸🇬', country: 'Singapore' },
+  { code: '+61', iso: 'AU', flag: '🇦🇺', country: 'Australia' },
+  { code: '+49', iso: 'DE', flag: '🇩🇪', country: 'Germany' },
+  { code: '+33', iso: 'FR', flag: '🇫🇷', country: 'France' },
+  { code: '+81', iso: 'JP', flag: '🇯🇵', country: 'Japan' },
+  { code: '+82', iso: 'KR', flag: '🇰🇷', country: 'South Korea' },
+  { code: '+86', iso: 'CN', flag: '🇨🇳', country: 'China' },
+  { code: '+55', iso: 'BR', flag: '🇧🇷', country: 'Brazil' },
+  { code: '+52', iso: 'MX', flag: '🇲🇽', country: 'Mexico' },
+  { code: '+34', iso: 'ES', flag: '🇪🇸', country: 'Spain' },
+  { code: '+39', iso: 'IT', flag: '🇮🇹', country: 'Italy' },
+  { code: '+31', iso: 'NL', flag: '🇳🇱', country: 'Netherlands' },
+  { code: '+46', iso: 'SE', flag: '🇸🇪', country: 'Sweden' },
+  { code: '+41', iso: 'CH', flag: '🇨🇭', country: 'Switzerland' },
+  { code: '+966', iso: 'SA', flag: '🇸🇦', country: 'Saudi Arabia' },
+  { code: '+60', iso: 'MY', flag: '🇲🇾', country: 'Malaysia' },
+  { code: '+62', iso: 'ID', flag: '🇮🇩', country: 'Indonesia' },
+  { code: '+66', iso: 'TH', flag: '🇹🇭', country: 'Thailand' },
+  { code: '+27', iso: 'ZA', flag: '🇿🇦', country: 'South Africa' },
+  { code: '+234', iso: 'NG', flag: '🇳🇬', country: 'Nigeria' },
+  { code: '+64', iso: 'NZ', flag: '🇳🇿', country: 'New Zealand' },
+];
+
+export const DELIVERY_PARTNERS = [
+  { id: 'delhivery', name: 'Delhivery' },
+  { id: 'bluedart', name: 'Blue Dart' },
+  { id: 'shiprocket', name: 'Shiprocket' },
+  { id: 'dtdc', name: 'DTDC' },
+  { id: 'xpressbees', name: 'Xpressbees' },
+  { id: 'ecom_express', name: 'Ecom Express' },
+  { id: 'fedex', name: 'FedEx' },
+  { id: 'dhl', name: 'DHL Express' },
+  { id: 'ups', name: 'UPS' },
+  { id: 'usps', name: 'USPS' },
+  { id: 'india_post', name: 'India Post' },
+  { id: 'aramex', name: 'Aramex' },
+] as const;

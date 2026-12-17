@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Inject, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { HTTP_HEADERS } from '../../../../shared/constants';
 import { CACHE_CONFIG } from '../../config/backend.config';
@@ -203,7 +203,7 @@ export class StorefrontController {
   @Post(':slug/account/register')
   registerShopper(
     @Param('slug') slug: string,
-    @Body() body: { name?: string; email?: string; password?: string; phone?: string },
+    @Body() body: { name?: string; email?: string; password?: string; phoneCountryCode?: string; phone?: string },
   ) {
     return this.storefrontService.registerShopper(slug, body);
   }
@@ -234,6 +234,26 @@ export class StorefrontController {
     @Body() body: { orderId: string; reason: string },
   ) {
     return this.storefrontService.requestShopperReturn(slug, authHeader, body);
+  }
+
+  @Get(':slug/account/track')
+  trackShopperOrder(
+    @Param('slug') slug: string,
+    @Headers('authorization') authHeader: string | undefined,
+    @Query('query') query = '',
+    @Query('carrier') carrier = '',
+  ) {
+    return this.storefrontService.trackShopperOrder(slug, authHeader, query, carrier);
+  }
+
+  @Patch(':slug/account/subscriptions/:subscriptionId')
+  updateShopperSubscription(
+    @Param('slug') slug: string,
+    @Param('subscriptionId') subscriptionId: string,
+    @Headers('authorization') authHeader: string | undefined,
+    @Body() body: { action: 'pause' | 'resume' | 'cancel' },
+  ) {
+    return this.storefrontService.updateShopperSubscription(slug, authHeader, subscriptionId, body.action);
   }
 
   private resolveSafeOrigin(req: Request, slug: string): string {
@@ -285,7 +305,7 @@ export class StorefrontController {
       { code, state, error },
       this.resolveSafeOrigin(req, slug),
     );
-    res.redirect(302, redirectUrl);
+    res.redirect(303, redirectUrl);
   }
 
   @Post(':slug/auth/:provider/callback')
@@ -302,6 +322,6 @@ export class StorefrontController {
       body,
       this.resolveSafeOrigin(req, slug),
     );
-    res.redirect(302, redirectUrl);
+    res.redirect(303, redirectUrl);
   }
 }

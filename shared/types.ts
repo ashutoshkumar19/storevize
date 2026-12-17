@@ -374,6 +374,7 @@ export interface Customer {
   tenantId: string;
   email: string;
   name: string;
+  phoneCountryCode?: string;
   phone: string;
   group: 'retail' | 'vip' | 'wholesale';
   tags: string[];

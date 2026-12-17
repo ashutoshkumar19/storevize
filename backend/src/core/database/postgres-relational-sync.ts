@@ -371,6 +371,7 @@ export async function loadStateFromRelationalTables(pool: Pool): Promise<Databas
       tenantId: c.tenant_id,
       email: c.email,
       name: c.name,
+      phoneCountryCode: c.phone_country_code || undefined,
       phone: c.phone ?? '',
       group: c.customer_group ?? 'retail',
       tags: c.tags ?? [],
@@ -741,19 +742,20 @@ export async function syncStateDiffToRelationalTables(
     await ensureTenantRls(c.tenantId);
     await client.query(
       `INSERT INTO customers (
-         id, store_id, tenant_id, email, name, phone, customer_group,
+         id, store_id, tenant_id, email, name, phone_country_code, phone, customer_group,
          tags, notes, store_credit, loyalty_points, addresses, total_spent, order_count,
          password_hash, password_salt, auth_provider, provider_user_id, created_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13,$14,$15,$16,$17,$18,$19)
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14,$15,$16,$17,$18,$19,$20)
        ON CONFLICT (id) DO UPDATE SET
-         email = EXCLUDED.email, name = EXCLUDED.name, phone = EXCLUDED.phone,
+         email = EXCLUDED.email, name = EXCLUDED.name,
+         phone_country_code = EXCLUDED.phone_country_code, phone = EXCLUDED.phone,
          customer_group = EXCLUDED.customer_group, tags = EXCLUDED.tags, notes = EXCLUDED.notes,
          store_credit = EXCLUDED.store_credit, loyalty_points = EXCLUDED.loyalty_points,
          addresses = EXCLUDED.addresses, total_spent = EXCLUDED.total_spent, order_count = EXCLUDED.order_count,
          password_hash = EXCLUDED.password_hash, password_salt = EXCLUDED.password_salt,
          auth_provider = EXCLUDED.auth_provider, provider_user_id = EXCLUDED.provider_user_id`,
       [
-        c.id, c.storeId, c.tenantId, c.email, c.name, c.phone ?? '', c.group ?? 'retail',
+        c.id, c.storeId, c.tenantId, c.email, c.name, c.phoneCountryCode ?? '', c.phone ?? '', c.group ?? 'retail',
         JSON.stringify(c.tags ?? []), c.notes ?? '', c.storeCredit ?? 0, c.loyaltyPoints ?? 0,
         JSON.stringify(c.addresses ?? []), c.totalSpent ?? 0, c.orderCount ?? 0,
         c.passwordHash ?? '', c.passwordSalt ?? '',

@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Download,
@@ -14,6 +15,8 @@ import {
   Globe,
   Heart,
   Layers,
+  LogOut,
+  MapPin,
   Minus,
   Package,
   PlayCircle,
@@ -30,12 +33,13 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SafeImage } from '../../components/ui/Primitives';
 import { RegionSelectorPopover } from '../../components/storefront/RegionSelectorPopover';
-import { ShopperAccountPortal } from '../../components/storefront/ShopperAccountPortal';
+import { ShopperAccountPortal, type ShopperPortalTab } from '../../components/storefront/ShopperAccountPortal';
 import { apiRequest } from '../../lib/api';
 import { computeRelativeExchangeRate, formatMoney as formatCurrencyMoney, summarizeProductOptions, type CheckoutQuoteResult } from '../../../../shared/commerce-engine';
+import { DIAL_CODE_OPTIONS } from '../../../../shared/markets-catalog';
 import type {
   Category,
   CmsPage,
@@ -273,10 +277,64 @@ export function StorefrontEngine({
   const [verifyingPayment, setVerifyingPayment] = useState(false);
 
   // Account & B2B state
-  const [lookupEmail, setLookupEmail] = useState('nadia@nordichomes.se');
-  const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
-  const [lookupDone, setLookupDone] = useState(false);
-  const [b2bForm, setB2bForm] = useState({ companyName: '', productId: '', quantity: 10, notes: '' });
+  const shopperTokenKey = `storevize_shopper_token_${slug}`;
+  const [shopperSignedIn, setShopperSignedIn] = useState<boolean>(() => {
+    try {
+      return Boolean(window.localStorage.getItem(`storevize_shopper_token_${slug}`));
+    } catch {
+      return false;
+    }
+  });
+  const [shopperMenuOpen, setShopperMenuOpen] = useState(false);
+  const shopperMenuRef = useRef<HTMLDivElement>(null);
+  const [accountRequestedTab, setAccountRequestedTab] = useState<ShopperPortalTab | undefined>(undefined);
+  const [accountRequestedTabSeq, setAccountRequestedTabSeq] = useState(0);
+  const [accountAuthSyncKey, setAccountAuthSyncKey] = useState(0);
+
+  useEffect(() => {
+    try {
+      setShopperSignedIn(Boolean(window.localStorage.getItem(shopperTokenKey)));
+    } catch {
+      setShopperSignedIn(false);
+    }
+  }, [shopperTokenKey]);
+
+  useEffect(() => {
+    if (!shopperMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (shopperMenuRef.current && !shopperMenuRef.current.contains(e.target as Node)) {
+        setShopperMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [shopperMenuOpen]);
+
+  const [b2bForm, setB2bForm] = useState<{
+    companyName: string;
+    contactName: string;
+    contactEmail: string;
+    phoneCountryCode: string;
+    phone: string;
+    shippingCity: string;
+    productId: string;
+    quantity: number;
+    items: Array<{ productId: string; quantity: number }>;
+    notes: string;
+  }>({
+    companyName: '',
+    contactName: '',
+    contactEmail: '',
+    phoneCountryCode: '+91',
+    phone: '',
+    shippingCity: '',
+    productId: '',
+    quantity: 10,
+    items: [],
+    notes: '',
+  });
+  const [b2bSubmitting, setB2bSubmitting] = useState(false);
+  const [lastQuoteNumber, setLastQuoteNumber] = useState('');
   const [newsletterEmail, setNewsletterEmail] = useState('');
 
   const loadStorefront = useCallback(
@@ -762,19 +820,6 @@ export function StorefrontEngine({
     }
   };
 
-  const handleLookupOrders = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await apiRequest<{ orders: Order[] }>(
-        `/storefront/${encodeURIComponent(slug)}/customer-orders?email=${encodeURIComponent(lookupEmail)}`,
-      );
-      setCustomerOrders(res.orders);
-      setLookupDone(true);
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Unable to look up orders.');
-    }
-  };
-
   const handleSubmitReview = async (e: React.FormEvent, productId: string) => {
     e.preventDefault();
     setSubmittingReview(true);
@@ -795,15 +840,49 @@ export function StorefrontEngine({
 
   const handleB2bSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const effectiveItems =
+      b2bForm.items.length > 0
+        ? b2bForm.items
+        : b2bForm.productId
+          ? [{ productId: b2bForm.productId, quantity: b2bForm.quantity }]
+          : products[0]
+            ? [{ productId: products[0].id, quantity: b2bForm.quantity }]
+            : [];
+    if (effectiveItems.length === 0) {
+      pushToast('error', 'Please select at least one product for your wholesale quote.');
+      return;
+    }
+    setB2bSubmitting(true);
     try {
       const res = await apiRequest<{ quote: { quoteNumber: string } }>(`/storefront/${encodeURIComponent(slug)}/b2b-quote`, {
         method: 'POST',
-        body: JSON.stringify(b2bForm),
+        body: JSON.stringify({
+          companyName: b2bForm.companyName,
+          contactName: b2bForm.contactName,
+          contactEmail: b2bForm.contactEmail,
+          phoneCountryCode: b2bForm.phoneCountryCode,
+          phone: b2bForm.phone,
+          shippingCity: b2bForm.shippingCity,
+          items: effectiveItems,
+          notes: b2bForm.notes,
+        }),
       });
+      setLastQuoteNumber(res.quote.quoteNumber);
       pushToast('success', `Wholesale quote ${res.quote.quoteNumber} sent to merchant.`);
-      setB2bForm((b) => ({ ...b, companyName: '', notes: '' }));
+      setB2bForm((b) => ({
+        ...b,
+        companyName: '',
+        contactName: '',
+        contactEmail: '',
+        phone: '',
+        shippingCity: '',
+        items: [],
+        notes: '',
+      }));
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Quote request failed.');
+    } finally {
+      setB2bSubmitting(false);
     }
   };
 
@@ -2667,25 +2746,100 @@ export function StorefrontEngine({
             />
             <button
               type="button"
-              onClick={() => setSubPage({ kind: 'account' })}
-              aria-label="Sign in or manage shopper account"
-              style={effectiveThemeConfig.headerTextColor ? { color: effectiveThemeConfig.headerTextColor } : undefined}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 border ${theme.borderClass} text-xs font-medium ${
-                effectiveThemeConfig.headerTextColor ? '' : theme.textPrimary
-              } hover:opacity-80 ${btnRadius}`}
-            >
-              <User className="w-3.5 h-3.5" />
-              <span>Sign In</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setCartOpen(true)}
               aria-label="Open shopping bag"
-              className={`inline-flex items-center gap-2 px-3 py-1.5 border ${theme.borderClass} text-xs font-medium ${theme.textPrimary} hover:opacity-80 ${btnRadius}`}
+              style={effectiveThemeConfig.headerTextColor ? { color: effectiveThemeConfig.headerTextColor } : undefined}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 border ${theme.borderClass} text-xs font-medium leading-none ${
+                effectiveThemeConfig.headerTextColor ? '' : theme.textPrimary
+              } hover:opacity-80 ${btnRadius}`}
             >
               <ShoppingBag className="w-4 h-4" />
               <span className="font-mono-tabular">{cartCount}</span>
             </button>
+            {shopperSignedIn ? (
+              <div ref={shopperMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShopperMenuOpen((v) => !v)}
+                  aria-label="Shopper account menu"
+                  aria-expanded={shopperMenuOpen}
+                  style={effectiveThemeConfig.headerTextColor ? { color: effectiveThemeConfig.headerTextColor } : undefined}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border ${theme.borderClass} text-xs font-medium leading-none ${
+                    effectiveThemeConfig.headerTextColor ? '' : theme.textPrimary
+                  } hover:opacity-80 ${btnRadius}`}
+                >
+                  <User className="w-4 h-4" />
+                  <ChevronDown className="w-3 h-3 opacity-60" />
+                </button>
+                {shopperMenuOpen && (
+                  <div
+                    className={`absolute right-0 mt-2 w-48 ${theme.surfaceBg} ${theme.textPrimary} border ${theme.borderClass} shadow-xl py-1.5 z-50 ${btnRadius}`}
+                    role="menu"
+                  >
+                    {(
+                      [
+                        ['orders', 'Orders', Package],
+                        ['tracking', 'Tracking', Truck],
+                        ['wishlist', 'Wishlist', Heart],
+                        ['addresses', 'Addresses', MapPin],
+                      ] as const
+                    ).map(([tabId, label, Icon]) => (
+                      <button
+                        key={tabId}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountRequestedTab(tabId);
+                          setAccountRequestedTabSeq((s) => s + 1);
+                          setSubPage({ kind: 'account' });
+                          setShopperMenuOpen(false);
+                        }}
+                        className={`w-full px-3.5 py-2 text-xs font-medium flex items-center gap-2.5 text-left ${
+                          theme.isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 opacity-75" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                    <div className={`my-1 border-t ${theme.borderClass}`} />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        try {
+                          window.localStorage.removeItem(shopperTokenKey);
+                        } catch {
+                          // ignore
+                        }
+                        setShopperSignedIn(false);
+                        setShopperMenuOpen(false);
+                        setAccountAuthSyncKey((k) => k + 1);
+                      }}
+                      className={`w-full px-3.5 py-2 text-xs font-medium flex items-center gap-2.5 text-left text-red-500 ${
+                        theme.isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'
+                      }`}
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Log Out</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSubPage({ kind: 'account' })}
+                aria-label="Sign in or manage shopper account"
+                style={effectiveThemeConfig.headerTextColor ? { color: effectiveThemeConfig.headerTextColor } : undefined}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 border ${theme.borderClass} text-xs font-medium leading-none whitespace-nowrap ${
+                  effectiveThemeConfig.headerTextColor ? '' : theme.textPrimary
+                } hover:opacity-80 ${btnRadius}`}
+              >
+                <User className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            )}
           </div>
         </div>
         {/* Mobile Storefront Navigation Rail */}
@@ -3859,6 +4013,31 @@ export function StorefrontEngine({
             <ShopperAccountPortal
               store={store}
               activeCurrency={activeCurrency.code}
+              requestedTab={accountRequestedTab}
+              requestedTabSeq={accountRequestedTabSeq}
+              authSyncKey={accountAuthSyncKey}
+              onAuthStateChange={setShopperSignedIn}
+              wishlistProducts={products.filter((p) => wishlistIds.includes(p.id))}
+              onOpenProduct={openProduct}
+              onQuickAdd={(p) => quickAdd(p)}
+              onRemoveWishlist={toggleWishlist}
+              themeStyle={{
+                surfaceBg: theme.surfaceBg,
+                pageBg: theme.pageBg,
+                borderClass: theme.borderClass,
+                textPrimary: theme.textPrimary,
+                textMuted: theme.textMuted,
+                headingFont: theme.headingFont,
+                bodyFont: theme.bodyFont,
+                isDark: theme.isDark,
+                primaryColor,
+                primaryFg,
+                accentColor,
+                accentFg,
+                btnRadius,
+                cardStyle: previewThemeOverride ? theme.cardStyle : effectiveThemeConfig?.cardStyle ?? theme.cardStyle,
+                uiLibrary: effectiveUiLibrary,
+              }}
               onReorder={(order) => {
                 for (const item of order.items) {
                   const liveProd = data?.products.find((p) => p.id === item.productId);
@@ -3883,152 +4062,253 @@ export function StorefrontEngine({
                 pushToast('success', `Added ${order.items.length} item(s) from #${order.orderNumber} to your bag.`);
               }}
             />
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-            <div className="lg:col-span-7 space-y-6">
-              <div>
-                <h1 className={`${theme.headingFont} text-3xl flex items-center gap-2`}>
-                  <User className="w-6 h-6" /> Order Tracking & History
-                </h1>
-                <p className={`text-sm mt-1 ${theme.textMuted}`}>
-                  Look up real-time order status, shipping tracking, and receipts by email.
-                </p>
-              </div>
-              <form onSubmit={(e) => void handleLookupOrders(e)} className="flex gap-2">
-                <input
-                  type="email"
-                  required
-                  value={lookupEmail}
-                  onChange={(e) => setLookupEmail(e.target.value)}
-                  placeholder="nadia@nordichomes.se"
-                  className={`flex-1 px-3.5 py-2 text-sm border ${theme.borderClass} ${theme.surfaceBg} ${btnRadius}`}
-                />
-                <button
-                  type="submit"
-                  style={{ backgroundColor: primaryColor, color: primaryFg }}
-                  className={`px-5 py-2 text-xs font-semibold uppercase tracking-wider ${btnRadius}`}
-                >
-                  Look Up
-                </button>
-              </form>
-              {lookupDone && (
-                <div className="space-y-3">
-                  {customerOrders.length === 0 ? (
-                    <p className={`text-sm ${theme.textMuted}`}>No orders found for {lookupEmail}.</p>
-                  ) : (
-                    customerOrders.map((o) => (
-                      <div key={o.id} data-sf-card="" className={`p-4 border ${theme.borderClass} ${theme.surfaceBg} space-y-2`}>
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono-tabular font-semibold">{o.orderNumber}</span>
-                          <span className="text-xs uppercase tracking-wider font-medium">
-                            {o.status} · {o.paymentStatus}
-                          </span>
-                        </div>
-                        <p className={`text-xs ${theme.textMuted}`}>
-                          {o.items.map((i) => `${i.title} (×${i.quantity})`).join(', ')}
-                        </p>
-                        <div className="flex justify-between text-xs font-mono-tabular pt-1">
-                          <span>{o.trackingNumber ? `Tracking: ${o.trackingNumber}` : o.shippingMethod}</span>
-                          <span className="font-semibold">
-                            {formatOrderAmount(o.total, o.currency)}
-                          </span>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {/* Saved Wishlist Section */}
-              <div className={`pt-6 border-t ${theme.borderClass} space-y-3`}>
-                <h2 className={`${theme.headingFont} text-2xl flex items-center gap-2`}>
-                  <Heart className="w-5 h-5" /> Saved Wishlist ({products.filter((p) => wishlistIds.includes(p.id)).length})
-                </h2>
-                {products.filter((p) => wishlistIds.includes(p.id)).length === 0 ? (
-                  <p className={`text-sm ${theme.textMuted}`}>Tap the heart icon on any product to save it here.</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {products
-                      .filter((p) => wishlistIds.includes(p.id))
-                      .map((p) => (
-                        <div key={p.id} data-sf-card="" className={`p-3 border ${theme.borderClass} ${theme.surfaceBg} flex items-center justify-between gap-3`}>
-                          <div className="flex items-center gap-3 min-w-0">
-                            <SafeImage src={p.images[0]} alt={p.title} className="w-12 h-12 object-cover shrink-0" />
-                            <div className="min-w-0">
-                              <button type="button" onClick={() => openProduct(p)} className="text-sm font-medium truncate block hover:underline">
-                                {p.title}
-                              </button>
-                              <p className={`text-xs font-mono-tabular ${theme.textMuted}`}>{formatMoney(p.price)}</p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => quickAdd(p)}
-                            style={{ backgroundColor: primaryColor, color: primaryFg }}
-                            className={`px-3 py-1.5 text-xs shrink-0 ${btnRadius}`}
-                          >
-                            Add
-                          </button>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* B2B Wholesale Quote Request */}
+            {/* Request a Bulk Quote Section */}
             <form
-              data-sf-card=""
+              data-sf-hero-card=""
               onSubmit={(e) => void handleB2bSubmit(e)}
-              className={`lg:col-span-5 p-6 border ${theme.borderClass} ${theme.surfaceBg} space-y-4 h-fit`}
+              className={`border ${theme.borderClass} ${theme.surfaceBg} overflow-hidden`}
             >
-              <div>
-                <h2 className={`${theme.headingFont} text-2xl`}>B2B Wholesale Quote</h2>
-                <p className={`text-xs mt-1 ${theme.textMuted}`}>
-                  Request trade volume pricing, Net-30 terms, or project quotes directly into the merchant B2B pipeline.
-                </p>
+              <div className="grid grid-cols-1 lg:grid-cols-12">
+                {/* Left Info Panel */}
+                <div
+                  className={`lg:col-span-4 p-6 sm:p-8 flex flex-col justify-between gap-6 border-b lg:border-b-0 lg:border-r ${theme.borderClass}`}
+                  style={{
+                    background: `linear-gradient(145deg, color-mix(in srgb, ${accentColor} ${theme.isDark ? '14%' : '7%'}, transparent), color-mix(in srgb, ${primaryColor} ${theme.isDark ? '10%' : '4%'}, transparent))`,
+                  }}
+                >
+                  <div className="space-y-3">
+                    <span
+                      data-sf-badge=""
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] border ${theme.borderClass} ${theme.surfaceBg} ${btnRadius}`}
+                    >
+                      Trade &amp; Volume Pricing · 20% Off Est.
+                    </span>
+                    <h2 className={`${theme.headingFont} text-2xl sm:text-3xl leading-tight`}>
+                      Request a Bulk Quote
+                    </h2>
+                    <p className={`text-xs sm:text-sm ${theme.textMuted} leading-relaxed`}>
+                      Select your products and quantities to build a multi-SKU bulk quote, add your contact and delivery details, and submit directly to our wholesale team.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2.5 text-xs">
+                    {[
+                      { title: '20% Volume Discount', desc: 'Automatic trade estimate on orders of 4+ units per SKU.' },
+                      { title: 'Multi-SKU Quote Builder', desc: 'Combine multiple catalog items and quantities in one request.' },
+                      { title: 'Direct Wholesale Review', desc: 'Routed straight to the merchant team for fast turnaround.' },
+                    ].map((item) => (
+                      <div key={item.title} className={`p-3 border ${theme.borderClass} ${theme.surfaceBg} ${btnRadius}`}>
+                        <div className="font-semibold">{item.title}</div>
+                        <div className={`${theme.textMuted} mt-0.5`}>{item.desc}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Right Form Panel */}
+                <div className="lg:col-span-8 p-6 sm:p-8 space-y-5">
+                  {lastQuoteNumber && (
+                    <div
+                      role="status"
+                      className={`p-3 text-xs border ${btnRadius} ${
+                        theme.isDark ? 'bg-emerald-950/50 border-emerald-800/60 text-emerald-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      }`}
+                    >
+                      Quote <strong>{lastQuoteNumber}</strong> submitted! Our wholesale team will respond with formal pricing.
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="space-y-1">
+                      <label className="block text-xs font-medium">Company</label>
+                      <input
+                        value={b2bForm.companyName}
+                        onChange={(e) => setB2bForm({ ...b2bForm, companyName: e.target.value })}
+                        placeholder="Nordic Interiors AB (optional)"
+                        className={`w-full px-3 py-2 text-sm border ${theme.borderClass} ${theme.pageBg} ${theme.textPrimary} ${btnRadius}`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-xs font-medium">Buyer / Contact Name *</label>
+                      <input
+                        required
+                        value={b2bForm.contactName}
+                        onChange={(e) => setB2bForm({ ...b2bForm, contactName: e.target.value })}
+                        placeholder="Nadia Lindqvist"
+                        className={`w-full px-3 py-2 text-sm border ${theme.borderClass} ${theme.pageBg} ${theme.textPrimary} ${btnRadius}`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-xs font-medium">Email</label>
+                      <input
+                        type="email"
+                        value={b2bForm.contactEmail}
+                        onChange={(e) => setB2bForm({ ...b2bForm, contactEmail: e.target.value })}
+                        placeholder="procurement@company.com"
+                        className={`w-full px-3 py-2 text-sm border ${theme.borderClass} ${theme.pageBg} ${theme.textPrimary} ${btnRadius}`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-xs font-medium">Phone</label>
+                      <div className="flex gap-1.5">
+                        <select
+                          aria-label="Phone country dial code"
+                          value={b2bForm.phoneCountryCode}
+                          onChange={(e) => setB2bForm({ ...b2bForm, phoneCountryCode: e.target.value })}
+                          className={`w-28 shrink-0 px-2 py-2 text-xs border ${theme.borderClass} ${theme.pageBg} ${theme.textPrimary} ${btnRadius}`}
+                        >
+                          {DIAL_CODE_OPTIONS.map((d) => (
+                            <option key={`${d.iso}-${d.code}`} value={d.code}>
+                              {d.flag} {d.code} ({d.iso})
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="tel"
+                          value={b2bForm.phone}
+                          onChange={(e) => setB2bForm({ ...b2bForm, phone: e.target.value })}
+                          placeholder="98765 43210"
+                          className={`flex-1 min-w-0 px-3 py-2 text-sm border ${theme.borderClass} ${theme.pageBg} ${theme.textPrimary} ${btnRadius}`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium">Destination City / Country</label>
+                    <input
+                      value={b2bForm.shippingCity}
+                      onChange={(e) => setB2bForm({ ...b2bForm, shippingCity: e.target.value })}
+                      placeholder="Stockholm, SE"
+                      className={`w-full px-3 py-2 text-sm border ${theme.borderClass} ${theme.pageBg} ${theme.textPrimary} ${btnRadius}`}
+                    />
+                  </div>
+
+                  {/* Multi-SKU Line Items Builder */}
+                  <div className={`p-3.5 border ${theme.borderClass} ${theme.pageBg} ${btnRadius} space-y-3`}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wider">Quote Line Items (MOQ 4)</span>
+                      <button
+                        type="button"
+                        data-sf-btn="outline"
+                        onClick={() => {
+                          const fallbackId = b2bForm.productId || products[0]?.id || '';
+                          if (!fallbackId) return;
+                          setB2bForm((prev) => ({
+                            ...prev,
+                            items: [...(prev.items.length > 0 ? prev.items : [{ productId: fallbackId, quantity: prev.quantity }]), { productId: products[0]?.id || fallbackId, quantity: 10 }],
+                          }));
+                        }}
+                        className={`px-2.5 py-1 text-[11px] font-medium border ${theme.borderClass} ${theme.surfaceBg} ${btnRadius} hover:opacity-80`}
+                      >
+                        + Add SKU
+                      </button>
+                    </div>
+
+                    {(() => {
+                      const activeLines =
+                        b2bForm.items.length > 0
+                          ? b2bForm.items
+                          : [{ productId: b2bForm.productId || products[0]?.id || '', quantity: b2bForm.quantity }];
+                      const estTotal = activeLines.reduce((sum, line) => {
+                        const prod = products.find((p) => p.id === line.productId);
+                        return sum + (prod ? prod.price * 0.8 * Math.max(4, line.quantity || 4) : 0);
+                      }, 0);
+                      return (
+                        <div className="space-y-2.5">
+                          {activeLines.map((line, idx) => {
+                            const prod = products.find((p) => p.id === line.productId);
+                            return (
+                              <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                <select
+                                  value={line.productId}
+                                  onChange={(e) => {
+                                    const nextPid = e.target.value;
+                                    if (b2bForm.items.length === 0) {
+                                      setB2bForm({ ...b2bForm, productId: nextPid });
+                                    } else {
+                                      const next = [...b2bForm.items];
+                                      next[idx] = { ...next[idx], productId: nextPid };
+                                      setB2bForm({ ...b2bForm, items: next });
+                                    }
+                                  }}
+                                  className={`sm:col-span-7 px-3 py-2 text-xs border ${theme.borderClass} ${theme.surfaceBg} ${theme.textPrimary} ${btnRadius}`}
+                                >
+                                  {products.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.title} · Trade ~{formatMoney(p.price * 0.8)}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="number"
+                                  min={4}
+                                  max={10000}
+                                  value={line.quantity}
+                                  onChange={(e) => {
+                                    const q = Number(e.target.value);
+                                    if (b2bForm.items.length === 0) {
+                                      setB2bForm({ ...b2bForm, quantity: q });
+                                    } else {
+                                      const next = [...b2bForm.items];
+                                      next[idx] = { ...next[idx], quantity: q };
+                                      setB2bForm({ ...b2bForm, items: next });
+                                    }
+                                  }}
+                                  aria-label="Wholesale quantity"
+                                  className={`sm:col-span-3 px-3 py-2 text-xs font-mono-tabular border ${theme.borderClass} ${theme.surfaceBg} ${theme.textPrimary} ${btnRadius}`}
+                                />
+                                <div className="sm:col-span-2 flex items-center justify-between sm:justify-end gap-2 text-xs font-mono-tabular">
+                                  <span>{prod ? formatMoney(prod.price * 0.8 * Math.max(4, line.quantity || 4)) : '—'}</span>
+                                  {activeLines.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = activeLines.filter((_, i) => i !== idx);
+                                        setB2bForm({ ...b2bForm, items: next });
+                                      }}
+                                      className="text-red-500 hover:opacity-75 text-xs font-semibold"
+                                      aria-label="Remove SKU line"
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                          <div className={`pt-2 border-t ${theme.borderClass} flex items-center justify-between text-xs`}>
+                            <span className={theme.textMuted}>Estimated Trade Subtotal (20% volume discount)</span>
+                            <span className="font-mono-tabular font-semibold text-sm">{formatMoney(estTotal)}</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium">Additional Notes</label>
+                    <textarea
+                      rows={2}
+                      value={b2bForm.notes}
+                      onChange={(e) => setB2bForm({ ...b2bForm, notes: e.target.value })}
+                      placeholder="Packaging requirements, dock scheduling, custom finishes, or PO reference…"
+                      className={`w-full px-3 py-2 text-sm border ${theme.borderClass} ${theme.pageBg} ${theme.textPrimary} ${btnRadius}`}
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={b2bSubmitting}
+                    data-sf-btn="primary"
+                    style={{ backgroundColor: accentColor, color: accentFg }}
+                    className={`w-full py-2.5 text-xs font-semibold uppercase tracking-wider disabled:opacity-60 ${btnRadius}`}
+                  >
+                    {b2bSubmitting ? 'Submitting…' : 'Submit Request'}
+                  </button>
+                </div>
               </div>
-              <input
-                required
-                value={b2bForm.companyName}
-                onChange={(e) => setB2bForm({ ...b2bForm, companyName: e.target.value })}
-                placeholder="Company or Studio Name"
-                className={`w-full px-3 py-2 text-sm border ${theme.borderClass} bg-transparent ${btnRadius}`}
-              />
-              <select
-                value={b2bForm.productId}
-                onChange={(e) => setB2bForm({ ...b2bForm, productId: e.target.value })}
-                className={`w-full px-3 py-2 text-sm border ${theme.borderClass} bg-transparent ${btnRadius}`}
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id} className="text-slate-900">
-                    {p.title} ({formatMoney(p.price)})
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                min={4}
-                value={b2bForm.quantity}
-                onChange={(e) => setB2bForm({ ...b2bForm, quantity: Number(e.target.value) })}
-                placeholder="Quantity (min 4)"
-                className={`w-full px-3 py-2 text-sm font-mono-tabular border ${theme.borderClass} bg-transparent ${btnRadius}`}
-              />
-              <textarea
-                rows={3}
-                value={b2bForm.notes}
-                onChange={(e) => setB2bForm({ ...b2bForm, notes: e.target.value })}
-                placeholder="Delivery window, tax-exempt certificate, or custom finish notes"
-                className={`w-full px-3 py-2 text-sm border ${theme.borderClass} bg-transparent ${btnRadius}`}
-              />
-              <button
-                type="submit"
-                style={{ backgroundColor: accentColor, color: accentFg }}
-                className={`w-full py-2.5 text-xs font-semibold uppercase tracking-wider ${btnRadius}`}
-              >
-                Submit Quote Request
-              </button>
             </form>
-            </div>
           </section>
         )}
 

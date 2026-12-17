@@ -146,17 +146,16 @@ export function RegionSelectorPopover({
           setSearch('');
         }}
         style={themeStyle.headerTextColor ? { color: themeStyle.headerTextColor } : undefined}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 border ${themeStyle.borderClass} text-xs font-medium hover:opacity-80 transition ${
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border ${themeStyle.borderClass} text-xs font-medium leading-none whitespace-nowrap hover:opacity-80 transition ${
           themeStyle.headerTextColor ? '' : themeStyle.textPrimary
         } ${themeStyle.btnRadius}`}
         aria-label="Select shipping country, language, and currency"
       >
-        <span className="text-base leading-none">{activeCountryMeta.flag}</span>
-        <span className="flex flex-col items-start leading-tight text-[10px]">
-          <span className="opacity-75">{activeLocaleMeta.shortCode}/</span>
-          <span className="font-bold">{currency}</span>
+        <span className="text-sm leading-none">{activeCountryMeta.flag}</span>
+        <span className="leading-none font-semibold">
+          {activeLocaleMeta.shortCode}/{currency}
         </span>
-        <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+        <ChevronDown className="w-3.5 h-3.5 opacity-60 shrink-0" />
       </button>
 
       {open && (

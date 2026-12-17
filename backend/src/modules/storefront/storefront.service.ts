@@ -757,24 +757,57 @@ export class StorefrontService {
   async submitB2bQuote(slug: string, body: SubmitB2bQuoteDto) {
     const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
     if (!store) throw new NotFoundException('Storefront not found.');
-    if (!body.companyName?.trim()) throw new BadRequestException('Company name is required.');
+    if (!body.contactName?.trim() && !body.companyName?.trim()) {
+      throw new BadRequestException('Buyer / Contact name is required.');
+    }
+
+    const requestedItems =
+      Array.isArray(body.items) && body.items.length > 0
+        ? body.items.slice(0, 25)
+        : body.productId
+          ? [{ productId: body.productId, quantity: body.quantity ?? 10 }]
+          : [];
+    if (requestedItems.length === 0) {
+      throw new BadRequestException('At least one product item is required.');
+    }
 
     const quote = await this.storefrontRepo.runTransaction((draft) => {
-      const prod = draft.products.find((p) => p.id === body.productId && p.storeId === store.id && p.tenantId === store.tenantId);
-      if (!prod) throw new BadRequestException('Product not found.');
-      const qty = Math.max(4, Math.min(10000, Math.floor(Number(body.quantity) || 10)));
-      const unitPrice = roundMoney(prod.price * 0.8);
+      const resolvedItems: Array<{ productId: string; title: string; quantity: number; unitPrice: number }> = [];
+      for (const item of requestedItems) {
+        const prod = draft.products.find(
+          (p) => p.id === item.productId && p.storeId === store.id && p.tenantId === store.tenantId,
+        );
+        if (!prod) throw new BadRequestException('One or more selected products were not found.');
+        const qty = Math.max(4, Math.min(10000, Math.floor(Number(item.quantity) || 10)));
+        const unitPrice = roundMoney(prod.price * 0.8);
+        resolvedItems.push({ productId: prod.id, title: prod.title, quantity: qty, unitPrice });
+      }
+      const subtotal = roundMoney(resolvedItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0));
+      const phoneStr = body.phone?.trim()
+        ? `${body.phoneCountryCode?.trim() ? `${body.phoneCountryCode.trim()} ` : ''}${body.phone.trim()}`
+        : '';
+      const metaParts = [
+        body.contactName?.trim() ? `Contact: ${body.contactName.trim()}` : '',
+        body.contactEmail?.trim() ? `Email: ${body.contactEmail.trim()}` : '',
+        phoneStr ? `Phone: ${phoneStr}` : '',
+        body.taxId?.trim() ? `Tax/GST/VAT: ${body.taxId.trim()}` : '',
+        body.paymentTerms?.trim() ? `Terms: ${body.paymentTerms.trim()}` : '',
+        body.targetDeliveryDate?.trim() ? `Target Delivery: ${body.targetDeliveryDate.trim()}` : '',
+        body.shippingCity?.trim() ? `Destination: ${body.shippingCity.trim()}` : '',
+      ].filter(Boolean);
+      const combinedNotes = [metaParts.join(' · '), body.notes?.trim()].filter(Boolean).join('\n');
+
       const next = {
         id: makeId(ID_PREFIXES.QUOTE),
         storeId: store.id,
         tenantId: store.tenantId,
         quoteNumber: makeNumericCode('Q-', 1000, 9999),
         companyId: draft.b2bCompanies.find((c) => c.storeId === store.id && c.tenantId === store.tenantId)?.id || 'b2b_new',
-        companyName: body.companyName.trim().slice(0, 120),
+        companyName: (body.companyName?.trim() || body.contactName?.trim() || 'Wholesale Inquiry').slice(0, 120),
         status: 'requested' as const,
-        items: [{ productId: prod.id, title: prod.title, quantity: qty, unitPrice }],
-        subtotal: roundMoney(unitPrice * qty),
-        notes: (body.notes?.trim() || 'Submitted via storefront wholesale quote form.').slice(0, 500),
+        items: resolvedItems,
+        subtotal,
+        notes: (combinedNotes || 'Submitted via storefront wholesale quote form.').slice(0, 800),
         createdAt: new Date().toISOString(),
       };
       draft.b2bQuotes.unshift(next);
@@ -1049,12 +1082,18 @@ export class StorefrontService {
     return { customerId: parsed.customerId, email: parsed.email };
   }
 
-  async registerShopper(slug: string, body: { name?: string; email?: string; password?: string; phone?: string }) {
+  async registerShopper(
+    slug: string,
+    body: { name?: string; email?: string; password?: string; phoneCountryCode?: string; phone?: string },
+  ) {
     const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
     if (!store) throw new NotFoundException('Storefront not found.');
     const email = (body.email || '').trim().toLowerCase();
     const name = (body.name || '').trim();
     const password = body.password || '';
+    const rawDial = (body.phoneCountryCode || '').trim();
+    const phoneCountryCode = /^\+\d{1,4}$/.test(rawDial) ? rawDial : '';
+    const phone = (body.phone || '').trim().slice(0, 32);
     if (!email || !email.includes('@')) throw new BadRequestException('Valid email is required.');
     if (!name) throw new BadRequestException('Full name is required.');
     if (password.length < 6) throw new BadRequestException('Password must be at least 6 characters.');
@@ -1069,7 +1108,8 @@ export class StorefrontService {
       }
       if (existing) {
         existing.name = name;
-        existing.phone = body.phone?.trim() || existing.phone;
+        existing.phoneCountryCode = phoneCountryCode || existing.phoneCountryCode;
+        existing.phone = phone || existing.phone;
         existing.passwordHash = hash;
         existing.passwordSalt = salt;
         return existing;
@@ -1080,7 +1120,8 @@ export class StorefrontService {
         tenantId: store.tenantId,
         email,
         name,
-        phone: body.phone?.trim() || '',
+        phoneCountryCode,
+        phone,
         group: 'retail' as const,
         tags: ['account'],
         notes: '',
@@ -1201,6 +1242,186 @@ export class StorefrontService {
     return { returnRequest: rma };
   }
 
+  trackShopperOrder(
+    slug: string,
+    authHeader: string | undefined,
+    queryRaw: string,
+    carrierRaw: string,
+  ) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const session = this.verifyShopperToken(authHeader, store.id);
+    const customer = this.storefrontRepo.findCustomerById(store.id, store.tenantId, session.customerId);
+    if (!customer) throw new UnauthorizedException('Customer account not found.');
+
+    const query = (queryRaw || '').trim().toLowerCase();
+    const carrier = (carrierRaw || '').trim().toLowerCase();
+    if (!query) {
+      throw new BadRequestException('Please enter an Order ID / Order Number or AWB tracking number.');
+    }
+
+    const orders = this.storefrontRepo.findCustomerOrders(store.id, store.tenantId, customer.email.toLowerCase());
+    const normalizedQuery = query.replace(/^#/, '');
+
+    const matched = orders.find((o) => {
+      const idMatch = o.id.toLowerCase() === normalizedQuery;
+      const numMatch = o.orderNumber.toLowerCase().replace(/^#/, '') === normalizedQuery;
+      if (idMatch || numMatch) return true;
+
+      const awb = (o.trackingNumber || '').trim().toLowerCase();
+      if (!awb || awb !== normalizedQuery) return false;
+      if (!carrier) return true;
+      const orderCarrier = (o.carrier || '').trim().toLowerCase();
+      return !orderCarrier || orderCarrier.includes(carrier) || carrier.includes(orderCarrier);
+    });
+
+    if (!matched) {
+      throw new NotFoundException(
+        carrier
+          ? `No shipment found matching "${queryRaw.trim()}" with ${carrierRaw.trim()} for your account.`
+          : `No order or AWB found matching "${queryRaw.trim()}" for your account.`,
+      );
+    }
+
+    const statusOrder = ['pending', 'confirmed', 'processing', 'shipped', 'delivered'];
+    const currentIdx = Math.max(0, statusOrder.indexOf(matched.status));
+    const isCancelled = matched.status === 'cancelled' || matched.status === 'refunded';
+
+    const steps = isCancelled
+      ? [
+          {
+            key: 'placed',
+            label: 'Order Placed',
+            completed: true,
+            current: false,
+            timestamp: matched.createdAt,
+            detail: `Order #${matched.orderNumber} received`,
+          },
+          {
+            key: matched.status,
+            label: matched.status === 'refunded' ? 'Order Refunded' : 'Order Cancelled',
+            completed: true,
+            current: true,
+            timestamp: matched.updatedAt,
+            detail: matched.history[matched.history.length - 1]?.event || `Status: ${matched.status}`,
+          },
+        ]
+      : [
+          {
+            key: 'placed',
+            label: 'Order Placed',
+            completed: currentIdx >= 0,
+            current: currentIdx === 0,
+            timestamp: matched.createdAt,
+            detail: `${matched.items.length} item(s) · ${matched.shippingMethod || 'Standard Shipping'}`,
+          },
+          {
+            key: 'confirmed',
+            label: 'Confirmed & Packed',
+            completed: currentIdx >= 1 || matched.fulfillmentStatus === 'partial' || matched.fulfillmentStatus === 'fulfilled',
+            current: currentIdx === 1 || currentIdx === 2,
+            timestamp: matched.history.find((h) => /confirm|pack|process/i.test(h.event))?.at,
+            detail: `Payment: ${matched.paymentStatus}`,
+          },
+          {
+            key: 'shipped',
+            label: 'In Transit',
+            completed: currentIdx >= 3 || Boolean(matched.trackingNumber),
+            current: currentIdx === 3,
+            timestamp: matched.history.find((h) => /ship|dispatch|transit|awb/i.test(h.event))?.at,
+            detail: matched.trackingNumber
+              ? `${matched.carrier || carrierRaw || 'Delivery Partner'} · AWB ${matched.trackingNumber}`
+              : 'Awaiting carrier pickup',
+          },
+          {
+            key: 'delivered',
+            label: 'Delivered',
+            completed: currentIdx >= 4,
+            current: currentIdx === 4,
+            timestamp: matched.history.find((h) => /deliver/i.test(h.event))?.at,
+            detail: `${matched.shippingAddress.city}, ${matched.shippingAddress.country}`,
+          },
+        ];
+
+    return {
+      order: matched,
+      tracking: {
+        orderNumber: matched.orderNumber,
+        trackingNumber: matched.trackingNumber || '',
+        carrier: matched.carrier || carrierRaw || matched.shippingMethod || 'Standard Carrier',
+        status: matched.status,
+        fulfillmentStatus: matched.fulfillmentStatus,
+        steps,
+        history: matched.history,
+      },
+    };
+  }
+
+  async updateShopperSubscription(
+    slug: string,
+    authHeader: string | undefined,
+    subscriptionId: string,
+    action: 'pause' | 'resume' | 'cancel',
+  ) {
+    const store = this.storefrontRepo.findPublishedStoreBySlug(slug);
+    if (!store) throw new NotFoundException('Storefront not found.');
+    const session = this.verifyShopperToken(authHeader, store.id);
+    if (!['pause', 'resume', 'cancel'].includes(action)) {
+      throw new BadRequestException('Invalid subscription action.');
+    }
+
+    const subscription = await this.storefrontRepo.runTransaction((draft) => {
+      const target = draft.subscriptions.find(
+        (s) => s.id === subscriptionId && s.storeId === store.id && s.customerId === session.customerId,
+      );
+      if (!target) throw new NotFoundException('Subscription not found for your account.');
+      if (target.status === 'cancelled' && action !== 'resume') {
+        throw new BadRequestException('Cancelled subscriptions cannot be paused.');
+      }
+      target.status = action === 'pause' ? 'paused' : action === 'resume' ? 'active' : 'cancelled';
+      return target;
+    });
+
+    return { subscription };
+  }
+
+  private buildAppleClientSecret(clientId: string, rawSecret: string): string {
+    const trimmed = rawSecret.trim();
+    // If a pre-generated JWT is supplied, pass it straight through.
+    if (trimmed.split('.').length === 3 && !trimmed.startsWith('{')) {
+      return trimmed;
+    }
+    // Otherwise expect JSON: { teamId, keyId, privateKey }
+    let parsed: { teamId?: string; keyId?: string; privateKey?: string };
+    try {
+      parsed = JSON.parse(trimmed) as { teamId?: string; keyId?: string; privateKey?: string };
+    } catch {
+      throw new Error('Apple Client Secret must be a signed ES256 JWT or JSON {teamId, keyId, privateKey}.');
+    }
+    if (!parsed.teamId || !parsed.keyId || !parsed.privateKey) {
+      throw new Error('Apple JSON secret requires teamId, keyId, and privateKey.');
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: parsed.keyId, typ: 'JWT' })).toString('base64url');
+    const payload = Buffer.from(
+      JSON.stringify({
+        iss: parsed.teamId,
+        iat: now,
+        exp: now + 300,
+        aud: 'https://appleid.apple.com',
+        sub: clientId,
+      }),
+    ).toString('base64url');
+    const signingInput = `${header}.${payload}`;
+    const signature = crypto
+      .sign('sha256', Buffer.from(signingInput), {
+        key: parsed.privateKey.replace(/\\n/g, '\n'),
+        dsaEncoding: 'ieee-p1363',
+      })
+      .toString('base64url');
+    return `${signingInput}.${signature}`;
+  }
+
   private resolveOAuthCredentials(store: Store, provider: SocialLoginProviderId): { clientId: string; clientSecret: string } {
     const cfg = store.socialLogins?.[provider];
     const envMap: Record<SocialLoginProviderId, { id: string; secret: string }> = {
@@ -1303,16 +1524,16 @@ export class StorefrontService {
       return u.toString();
     }
     if (provider === 'instagram') {
-      const u = new URL('https://api.instagram.com/oauth/authorize');
+      const u = new URL('https://www.instagram.com/oauth/authorize');
       u.searchParams.set('client_id', clientId);
       u.searchParams.set('redirect_uri', redirectUri);
       u.searchParams.set('response_type', 'code');
-      u.searchParams.set('scope', 'user_profile');
+      u.searchParams.set('scope', 'instagram_business_basic');
       u.searchParams.set('state', state);
       return u.toString();
     }
     if (provider === 'x') {
-      const u = new URL('https://twitter.com/i/oauth2/authorize');
+      const u = new URL('https://x.com/i/oauth2/authorize');
       u.searchParams.set('client_id', clientId);
       u.searchParams.set('redirect_uri', redirectUri);
       u.searchParams.set('response_type', 'code');
@@ -1360,7 +1581,7 @@ export class StorefrontService {
     }
 
     const { clientId, clientSecret } = this.resolveOAuthCredentials(store, provider);
-    if (!clientId || !clientSecret) {
+    if (!clientId || (provider !== 'x' && !clientSecret)) {
       return errorRedirect(`${provider} OAuth credentials are not configured.`);
     }
 
@@ -1385,14 +1606,17 @@ export class StorefrontService {
             code_verifier: verifiedState.codeVerifier,
           }),
         });
-        const tok = (await tokenRes.json()) as { access_token?: string };
-        if (!tok.access_token) throw new Error('Google token exchange failed.');
+        const tok = (await tokenRes.json()) as { access_token?: string; error?: string; error_description?: string };
+        if (!tokenRes.ok || !tok.access_token) {
+          throw new Error(tok.error_description || tok.error || 'Google token exchange failed.');
+        }
         const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
           signal: timeoutSignal,
           headers: { Authorization: `Bearer ${tok.access_token}` },
         });
         const prof = (await profileRes.json()) as { id?: string; email?: string; name?: string };
-        email = (prof.email || '').toLowerCase();
+        if (!profileRes.ok || !prof.email) throw new Error('Google profile lookup failed.');
+        email = prof.email.toLowerCase();
         name = prof.name || email.split('@')[0] || 'Google Shopper';
         providerUserId = prof.id || '';
       } else if (provider === 'facebook') {
@@ -1401,14 +1625,18 @@ export class StorefrontService {
         tokenUrl.searchParams.set('client_secret', clientSecret);
         tokenUrl.searchParams.set('redirect_uri', redirectUri);
         tokenUrl.searchParams.set('code', params.code);
-        const tok = (await (await fetch(tokenUrl, { signal: timeoutSignal })).json()) as { access_token?: string };
-        if (!tok.access_token) throw new Error('Facebook token exchange failed.');
-        const prof = (await (
-          await fetch(`https://graph.facebook.com/me?fields=id,name,email&access_token=${encodeURIComponent(tok.access_token)}`, {
-            signal: timeoutSignal,
-          })
-        ).json()) as { id?: string; email?: string; name?: string };
-        providerUserId = prof.id || '';
+        const tokRes = await fetch(tokenUrl, { signal: timeoutSignal });
+        const tok = (await tokRes.json()) as { access_token?: string; error?: { message?: string } };
+        if (!tokRes.ok || !tok.access_token) {
+          throw new Error(tok.error?.message || 'Facebook token exchange failed.');
+        }
+        const profRes = await fetch('https://graph.facebook.com/v20.0/me?fields=id,name,email', {
+          signal: timeoutSignal,
+          headers: { Authorization: `Bearer ${tok.access_token}` },
+        });
+        const prof = (await profRes.json()) as { id?: string; email?: string; name?: string };
+        if (!profRes.ok || !prof.id) throw new Error('Facebook profile lookup failed.');
+        providerUserId = prof.id;
         email = (prof.email || `fb_${providerUserId}@social.${store.slug}.local`).toLowerCase();
         name = prof.name || 'Facebook Shopper';
       } else if (provider === 'instagram') {
@@ -1424,62 +1652,80 @@ export class StorefrontService {
             code: params.code,
           }),
         });
-        const tok = (await tokRes.json()) as { access_token?: string; user_id?: string | number };
-        if (!tok.access_token) throw new Error('Instagram token exchange failed.');
-        const prof = (await (
-          await fetch(`https://graph.instagram.com/me?fields=id,username&access_token=${encodeURIComponent(tok.access_token)}`, {
-            signal: timeoutSignal,
-          })
-        ).json()) as { id?: string; username?: string };
-        providerUserId = String(prof.id || tok.user_id || '');
-        name = prof.username || 'Instagram Shopper';
+        const tok = (await tokRes.json()) as { access_token?: string; user_id?: string | number; error_message?: string };
+        if (!tokRes.ok || !tok.access_token) {
+          throw new Error(tok.error_message || 'Instagram token exchange failed.');
+        }
+        const profRes = await fetch('https://graph.instagram.com/v21.0/me?fields=user_id,username,name', {
+          signal: timeoutSignal,
+          headers: { Authorization: `Bearer ${tok.access_token}` },
+        });
+        const prof = (await profRes.json()) as { id?: string; user_id?: string; username?: string; name?: string };
+        providerUserId = String(prof.user_id || prof.id || tok.user_id || '');
+        if (!providerUserId) throw new Error('Instagram profile lookup failed.');
+        name = prof.name || prof.username || 'Instagram Shopper';
         email = `ig_${providerUserId}@social.${store.slug}.local`;
       } else if (provider === 'x') {
-        const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
-        const tokRes = await fetch('https://api.twitter.com/2/oauth2/token', {
+        const xHeaders: Record<string, string> = {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        };
+        const xBody = new URLSearchParams({
+          code: params.code,
+          grant_type: 'authorization_code',
+          redirect_uri: redirectUri,
+          code_verifier: verifiedState.codeVerifier,
+        });
+        if (clientSecret) {
+          xHeaders.Authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
+        } else {
+          xBody.set('client_id', clientId);
+        }
+        const tokRes = await fetch('https://api.x.com/2/oauth2/token', {
           method: 'POST',
           signal: timeoutSignal,
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            Authorization: `Basic ${basic}`,
-          },
-          body: new URLSearchParams({
-            code: params.code,
-            grant_type: 'authorization_code',
-            redirect_uri: redirectUri,
-            code_verifier: verifiedState.codeVerifier,
-          }),
+          headers: xHeaders,
+          body: xBody,
         });
-        const tok = (await tokRes.json()) as { access_token?: string };
-        if (!tok.access_token) throw new Error('X token exchange failed.');
-        const profRes = await fetch('https://api.twitter.com/2/users/me', {
+        const tok = (await tokRes.json()) as { access_token?: string; error_description?: string; error?: string };
+        if (!tokRes.ok || !tok.access_token) {
+          throw new Error(tok.error_description || tok.error || 'X token exchange failed.');
+        }
+        const profRes = await fetch('https://api.x.com/2/users/me', {
           signal: timeoutSignal,
           headers: { Authorization: `Bearer ${tok.access_token}` },
         });
         const prof = (await profRes.json()) as { data?: { id?: string; name?: string; username?: string } };
         providerUserId = prof.data?.id || '';
+        if (!providerUserId) throw new Error('X profile lookup failed.');
         name = prof.data?.name || prof.data?.username || 'X Shopper';
         email = `x_${providerUserId}@social.${store.slug}.local`;
       } else if (provider === 'apple') {
+        const appleClientSecret = this.buildAppleClientSecret(clientId, clientSecret);
         const tokRes = await fetch('https://appleid.apple.com/auth/token', {
           method: 'POST',
           signal: timeoutSignal,
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
             client_id: clientId,
-            client_secret: clientSecret,
+            client_secret: appleClientSecret,
             code: params.code,
             grant_type: 'authorization_code',
             redirect_uri: redirectUri,
           }),
         });
-        const tok = (await tokRes.json()) as { id_token?: string };
-        if (!tok.id_token) throw new Error('Apple token exchange failed.');
+        const tok = (await tokRes.json()) as { id_token?: string; error?: string };
+        if (!tokRes.ok || !tok.id_token) {
+          throw new Error(tok.error || 'Apple token exchange failed.');
+        }
         const idPayload = JSON.parse(Buffer.from(tok.id_token.split('.')[1] || '', 'base64url').toString('utf-8')) as {
           sub?: string;
           email?: string;
+          aud?: string;
         };
-        providerUserId = idPayload.sub || '';
+        if (!idPayload.sub || (idPayload.aud && idPayload.aud !== clientId)) {
+          throw new Error('Apple ID token validation failed.');
+        }
+        providerUserId = idPayload.sub;
         email = (idPayload.email || `apple_${providerUserId}@social.${store.slug}.local`).toLowerCase();
         if (params.user) {
           try {
