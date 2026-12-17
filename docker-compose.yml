@@ -18,12 +18,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - storevize_pgdata:/var/lib/postgresql/data
-      - ./backend/database/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
-      - ./backend/database/migrations/002_nfr_indexes_idempotency_and_rls.sql:/docker-entrypoint-initdb.d/002_nfr_indexes_idempotency_and_rls.sql:ro
-      - ./backend/database/migrations/003_scalable_normalized_schema.sql:/docker-entrypoint-initdb.d/003_scalable_normalized_schema.sql:ro
-      - ./backend/database/migrations/004_partitioning_and_billion_row_scale.sql:/docker-entrypoint-initdb.d/004_partitioning_and_billion_row_scale.sql:ro
-      - ./backend/database/migrations/005_markets_and_shopper_auth.sql:/docker-entrypoint-initdb.d/005_markets_and_shopper_auth.sql:ro
-      - ./backend/database/migrations/006_social_logins.sql:/docker-entrypoint-initdb.d/006_social_logins.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-storevize} -d ${POSTGRES_DB:-storevize}"]
       interval: 10s

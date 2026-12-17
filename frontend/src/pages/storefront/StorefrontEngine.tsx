@@ -42,7 +42,7 @@ import { ShopperAccountPortal, type ShopperPortalTab } from '../../components/st
 import { apiRequest } from '../../lib/api';
 import { computeRelativeExchangeRate, formatMoney as formatCurrencyMoney, summarizeProductOptions, type CheckoutQuoteResult } from '../../../../shared/commerce-engine';
 import { resolveStorefrontLink, sanitizeRichHtml } from '../../../../shared/link-resolver';
-import { DIAL_CODE_OPTIONS } from '../../../../shared/markets-catalog';
+import { DIAL_CODE_OPTIONS, WORLD_COUNTRIES } from '../../../../shared/markets-catalog';
 import { resolveThemeArchitecture } from '../../../../shared/theme-catalog';
 import type {
   Category,
@@ -220,10 +220,13 @@ export function StorefrontEngine({
   }, [slug, embeddedPreview]);
   const [cartOpen, setCartOpen] = useState(false);
 
-  // Localization & currency
-  const [shipCountry, setShipCountry] = useState('IN');
-  const [locale, setLocale] = useState('en-US');
-  const [currencyCode, setCurrencyCode] = useState('USD');
+  // Localization & currency (persisted across reloads via localStorage)
+  const storedCountry = typeof localStorage !== 'undefined' ? localStorage.getItem('storevize_country') : null;
+  const storedLocale = typeof localStorage !== 'undefined' ? localStorage.getItem('storevize_locale') : null;
+  const storedCurrency = typeof localStorage !== 'undefined' ? localStorage.getItem('storevize_currency') : null;
+  const [shipCountry, setShipCountry] = useState(storedCountry ?? 'IN');
+  const [locale, setLocale] = useState(storedLocale ?? 'en-US');
+  const [currencyCode, setCurrencyCode] = useState(storedCurrency ?? 'USD');
   const [previewThemeOverride, setPreviewThemeOverride] = useState<ThemeId | null>(null);
   const [previewUiLibOverride, setPreviewUiLibOverride] = useState<UiLibraryId | null>(null);
 
@@ -251,15 +254,15 @@ export function StorefrontEngine({
 
   // Checkout state
   const [checkoutForm, setCheckoutForm] = useState({
-    customerName: 'Nadia Lindqvist',
-    customerEmail: 'nadia@nordichomes.se',
-    line1: '420 Cedar Avenue',
-    city: 'Seattle',
-    region: 'WA',
-    postalCode: '98101',
-    country: 'US',
+    customerName: '',
+    customerEmail: '',
+    line1: '',
+    city: '',
+    region: '',
+    postalCode: '',
+    country: shipCountry,
     shippingMethodId: '',
-    paymentProvider: 'phonepe' as 'phonepe' | 'paytm' | 'razorpay' | 'stripe' | 'paypal' | 'cod' | 'bank_transfer',
+    paymentProvider: 'cod' as 'phonepe' | 'paytm' | 'razorpay' | 'stripe' | 'paypal' | 'cod' | 'bank_transfer',
     couponCode: '',
     giftCardCode: '',
     notes: '',
@@ -291,7 +294,7 @@ export function StorefrontEngine({
       paypalOrderId?: string;
     };
   } | null>(null);
-  const [upiId, setUpiId] = useState('customer@ybl');
+  const [upiId, setUpiId] = useState('');
   const [payMethodChoice, setPayMethodChoice] = useState<'upi' | 'wallet' | 'card'>('upi');
   const [verifyingPayment, setVerifyingPayment] = useState(false);
 
@@ -378,6 +381,7 @@ export function StorefrontEngine({
         const firstPay = (res.paymentGateways[0]?.provider || 'cod') as typeof checkoutForm.paymentProvider;
         setCheckoutForm((f) => ({
           ...f,
+          country: res.store.country || shipCountry,
           shippingMethodId: f.shippingMethodId || firstMethod,
           paymentProvider: res.paymentGateways.some((g) => g.provider === f.paymentProvider) ? f.paymentProvider : firstPay,
         }));
@@ -3358,6 +3362,11 @@ export function StorefrontEngine({
                 headerTextColor: effectiveThemeConfig.headerTextColor,
               }}
               onSave={(next) => {
+                if (typeof localStorage !== 'undefined') {
+                  localStorage.setItem('storevize_country', next.country);
+                  localStorage.setItem('storevize_locale', next.locale);
+                  localStorage.setItem('storevize_currency', next.currency);
+                }
                 setShipCountry(next.country);
                 setLocale(next.locale);
                 setCurrencyCode(next.currency);
@@ -4518,12 +4527,14 @@ export function StorefrontEngine({
                         onChange={(e) => setCheckoutForm({ ...checkoutForm, country: e.target.value })}
                         className={`px-3 py-2 text-sm border ${theme.borderClass} bg-transparent ${btnRadius}`}
                       >
-                        <option value="IN" className="text-slate-900">IN — India (GST)</option>
-                        <option value="US" className="text-slate-900">US — United States</option>
-                        <option value="CA" className="text-slate-900">CA — Canada</option>
-                        <option value="GB" className="text-slate-900">GB — United Kingdom</option>
-                        <option value="DE" className="text-slate-900">DE — Germany</option>
-                        <option value="FR" className="text-slate-900">FR — France</option>
+                        {(store.supportedCountries ?? [store.country]).sort().map((code) => {
+                          const meta = WORLD_COUNTRIES.find((c) => c.code === code) ?? { code, name: code, flag: '🌐' };
+                          return (
+                            <option key={code} value={code} className="text-slate-900">
+                              {meta.flag} {code} — {meta.name}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
                   </div>
